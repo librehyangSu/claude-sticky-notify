@@ -2,8 +2,6 @@
 //! banner process, and a per-user Unix socket that keeps a single banner and lets later
 //! hooks update or close it.
 
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
-
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -91,30 +89,37 @@ pub fn send(msg: &Msg) -> bool {
     }
 }
 
+/// Claims the banner socket. Returns None if another banner already owns it.
+pub fn bind() -> Option<UnixListener> {
+    let path = socket_path();
+    if let Ok(l) = UnixListener::bind(&path) {
+        return Some(l);
+    }
+    if UnixStream::connect(&path).is_ok() {
+        return None; // a live banner (it ignores this empty connection)
+    }
+    // left behind by a banner that did not exit cleanly
+    let _ = std::fs::remove_file(&path);
+    UnixListener::bind(&path).ok()
+}
+
+/// Reads one message from an accepted connection.
+pub fn read_msg(mut stream: UnixStream) -> Option<Msg> {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    decode(&buf)
+}
+
 /// Makes this process the running banner: messages are passed to `on_msg` on a background
 /// thread. Returns false if another banner already owns the socket.
+#[cfg(target_os = "macos")]
 pub fn listen(on_msg: fn(Msg)) -> bool {
-    let path = socket_path();
-    let listener = match UnixListener::bind(&path) {
-        Ok(l) => l,
-        Err(_) => {
-            if UnixStream::connect(&path).is_ok() {
-                return false; // a live banner (it ignores this empty connection)
-            }
-            // left behind by a banner that did not exit cleanly
-            let _ = std::fs::remove_file(&path);
-            match UnixListener::bind(&path) {
-                Ok(l) => l,
-                Err(_) => return false,
-            }
-        }
-    };
+    let Some(listener) = bind() else { return false };
     std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-            let mut buf = String::new();
-            let _ = stream.read_to_string(&mut buf);
-            if let Some(msg) = decode(&buf) {
+        for stream in listener.incoming().flatten() {
+            if let Some(msg) = read_msg(stream) {
                 on_msg(msg);
             }
         }
