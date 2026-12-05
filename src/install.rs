@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const MARKER: &str = "claude-sticky-notify";
 
-fn claude_dir() -> Result<PathBuf, String> {
+pub(crate) fn claude_dir() -> Result<PathBuf, String> {
     // Claude Code와 동일하게 CLAUDE_CONFIG_DIR 을 우선 사용
     if let Some(d) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(d));
@@ -73,7 +73,7 @@ fn load_settings(path: &Path) -> Result<Json, String> {
     Ok(cfg)
 }
 
-fn save_settings(path: &Path, cfg: &Json) -> Result<(), String> {
+pub(crate) fn save_json(path: &Path, cfg: &Json) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, cfg.pretty()).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
@@ -134,13 +134,55 @@ pub fn install(auto_dismiss: bool) -> Result<(), String> {
             _ => return Err(format!("\"hooks.{ev}\" in settings.json is not an array")),
         }
     }
-    save_settings(&settings, &cfg)?;
+    save_json(&settings, &cfg)?;
 
     println!("claude-sticky-notify installed");
     println!("  binary:      {}", exe.display());
     println!("  hooks added: {}", settings.display());
     println!("  auto-close:  {}", if auto_dismiss { "on (when you send a prompt or answer a question)" } else { "off (click to close)" });
     println!("  Takes effect in new Claude Code sessions.");
+    Ok(())
+}
+
+pub fn uninstall() -> Result<(), String> {
+    let dir = claude_dir()?;
+    let settings = dir.join("settings.json");
+    if settings.exists() {
+        let mut cfg = load_settings(&settings)?;
+        strip(&mut cfg);
+        save_json(&settings, &cfg)?;
+        println!("claude-sticky-notify hooks removed: {}", settings.display());
+    }
+    let config = crate::config::path()?;
+    if config.exists() {
+        crate::config::remove(&config)?;
+        println!("  deleted: {}", config.display());
+    }
+    crate::platform::dismiss();
+    let exe = dir.join("bin").join(exe_name());
+    let _ = fs::remove_file(exe.with_extension("old"));
+    if exe.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        match fs::remove_file(&exe) {
+            Ok(()) => println!("  deleted: {}", exe.display()),
+            // Windows에서 설치된 exe 자신으로 uninstall 하면 실행 중이라 바로 삭제할 수 없음
+            // → 이 프로세스가 끝난 뒤 cmd가 지우도록 예약
+            #[cfg(windows)]
+            Err(_) => {
+                use std::os::windows::process::CommandExt;
+                let spawned = std::process::Command::new("cmd")
+                    .raw_arg(format!("/c ping -n 2 127.0.0.1 >nul & del /f /q \"{}\"", exe.display()))
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                    .spawn();
+                match spawned {
+                    Ok(_) => println!("  deleted: {}", exe.display()),
+                    Err(_) => println!("  please delete it manually: {}", exe.display()),
+                }
+            }
+            #[cfg(not(windows))]
+            Err(_) => println!("  please delete it manually: {}", exe.display()),
+        }
+    }
     Ok(())
 }
 
@@ -173,41 +215,4 @@ mod tests {
         assert!(hook_cmd(Path::new("/a b/claude-sticky-notify"), "done").starts_with('"'));
         assert!(!hook_cmd(Path::new("/ab/claude-sticky-notify"), "done").starts_with('"'));
     }
-}
-
-pub fn uninstall() -> Result<(), String> {
-    let dir = claude_dir()?;
-    let settings = dir.join("settings.json");
-    if settings.exists() {
-        let mut cfg = load_settings(&settings)?;
-        strip(&mut cfg);
-        save_settings(&settings, &cfg)?;
-        println!("claude-sticky-notify hooks removed: {}", settings.display());
-    }
-    crate::platform::dismiss();
-    let exe = dir.join("bin").join(exe_name());
-    let _ = fs::remove_file(exe.with_extension("old"));
-    if exe.exists() {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        match fs::remove_file(&exe) {
-            Ok(()) => println!("  deleted: {}", exe.display()),
-            // Windows에서 설치된 exe 자신으로 uninstall 하면 실행 중이라 바로 삭제할 수 없음
-            // → 이 프로세스가 끝난 뒤 cmd가 지우도록 예약
-            #[cfg(windows)]
-            Err(_) => {
-                use std::os::windows::process::CommandExt;
-                let spawned = std::process::Command::new("cmd")
-                    .raw_arg(format!("/c ping -n 2 127.0.0.1 >nul & del /f /q \"{}\"", exe.display()))
-                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                    .spawn();
-                match spawned {
-                    Ok(_) => println!("  deleted: {}", exe.display()),
-                    Err(_) => println!("  please delete it manually: {}", exe.display()),
-                }
-            }
-            #[cfg(not(windows))]
-            Err(_) => println!("  please delete it manually: {}", exe.display()),
-        }
-    }
-    Ok(())
 }

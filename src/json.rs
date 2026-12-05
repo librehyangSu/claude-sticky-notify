@@ -205,33 +205,6 @@ impl Parser<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Json;
-
-    #[test]
-    fn roundtrip_preserves_order_and_numbers() {
-        let src = "{\n  \"z\": 1.50e3,\n  \"a\": [true, null, \"\\u00e9\\ud83d\\ude00\\\"\"],\n  \"m\": {}\n}\n";
-        let v = Json::parse(src).unwrap();
-        assert_eq!(v.get("a").unwrap(), &Json::Arr(vec![Json::Bool(true), Json::Null, Json::str("é😀\"")]));
-        let again = Json::parse(&v.pretty()).unwrap();
-        assert_eq!(v, again);
-        assert!(v.pretty().starts_with("{\n  \"z\": 1.50e3,"));
-    }
-
-    #[test]
-    fn rejects_garbage() {
-        assert!(Json::parse("{\"a\": }").is_err());
-        assert!(Json::parse("{} x").is_err());
-    }
-
-    #[test]
-    fn hook_stdin_cwd() {
-        let v = Json::parse(r#"{"session_id":"x","cwd":"C:\\Users\\me\\proj","hook_event_name":"Stop"}"#).unwrap();
-        assert_eq!(v.get("cwd").and_then(Json::as_str), Some("C:\\Users\\me\\proj"));
-    }
-}
-
 fn write_str(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
@@ -279,5 +252,32 @@ fn write(v: &Json, ind: usize, out: &mut String) {
             pad(ind, out);
             out.push('}');
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Json;
+
+    #[test]
+    fn roundtrip_preserves_order_and_numbers() {
+        let src = "{\n  \"z\": 1.50e3,\n  \"a\": [true, null, \"\\u00e9\\ud83d\\ude00\\\"\"],\n  \"m\": {}\n}\n";
+        let v = Json::parse(src).unwrap();
+        assert_eq!(v.get("a").unwrap(), &Json::Arr(vec![Json::Bool(true), Json::Null, Json::str("é😀\"")]));
+        let again = Json::parse(&v.pretty()).unwrap();
+        assert_eq!(v, again);
+        assert!(v.pretty().starts_with("{\n  \"z\": 1.50e3,"));
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(Json::parse("{\"a\": }").is_err());
+        assert!(Json::parse("{} x").is_err());
+    }
+
+    #[test]
+    fn hook_stdin_cwd() {
+        let v = Json::parse(r#"{"session_id":"x","cwd":"C:\\Users\\me\\proj","hook_event_name":"Stop"}"#).unwrap();
+        assert_eq!(v.get("cwd").and_then(Json::as_str), Some("C:\\Users\\me\\proj"));
     }
 }

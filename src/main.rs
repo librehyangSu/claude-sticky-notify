@@ -1,32 +1,55 @@
 //! claude-sticky-notify
 //!
-//! 사라지는 알림 말고, 확인할 때까지 화면에 붙어 있는 Claude Code 알림판.
-//! Claude Code 훅(Stop / Notification / PreToolUse)에서 실행되어, 화면 상단 중앙에
-//! Claude 색상의 배너를 사용자가 클릭할 때까지 띄워 둡니다.
+//! A Claude Code notification that stays on screen until you check it.
+//! Run from Claude Code hooks (Stop / Notification / PreToolUse), it shows a Claude-colored
+//! banner at the top center of the screen until it is clicked.
 //!
-//! 사용법:
-//!   claude-sticky-notify install   → ~/.claude/bin 에 복사하고 Claude Code 훅 등록
-//!   claude-sticky-notify uninstall → 훅 제거 및 삭제
-//!   claude-sticky-notify done      → "작업이 종료됐습니다"
-//!   claude-sticky-notify ask       → "질문에 응답해주세요"
-//!   claude-sticky-notify dismiss   → 떠 있는 오버레이 닫기
+//!   claude-sticky-notify install     copy itself to ~/.claude/bin and register the hooks
+//!   claude-sticky-notify uninstall   remove the hooks, settings and binary
+//!   claude-sticky-notify config      show or change settings (see config.rs)
+//!   claude-sticky-notify done | ask  show the banner
+//!   claude-sticky-notify dismiss     close the banner
 //!
-//! 상주 프로그램이 아닙니다. 훅이 실행될 때만 켜지고, 오버레이를 닫으면 프로세스도 종료됩니다.
-//! 훅 프로세스는 즉시 종료되고 실제 창은 분리(detached)된 자식 프로세스가 띄웁니다.
-//! 이미 오버레이가 떠 있으면 새 창을 만들지 않고 문구만 갱신합니다.
+//! Not resident: the hook process exits right away and a detached child process shows the
+//! window, exiting when it is closed. If a banner is already up, only its text is updated.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod config;
 mod install;
 mod json;
 
 use std::io::{IsTerminal, Read};
 use std::time::Duration;
 
-const DONE_TEXT: &str = "작업이 종료됐습니다";
-const ASK_TEXT: &str = "질문에 응답해주세요";
-const HINT_TEXT: &str = "클릭하여 닫기";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Banner texts in one language.
+struct Texts {
+    done: &'static str,
+    ask: &'static str,
+    hint: &'static str,
+}
+
+const EN: Texts = Texts { done: "Task complete", ask: "Waiting for your response", hint: "click to dismiss" };
+const KO: Texts = Texts { done: "작업이 종료됐습니다", ask: "질문에 응답해주세요", hint: "클릭하여 닫기" };
+
+/// `language` setting first, then the OS language.
+fn texts() -> &'static Texts {
+    match config::get("language").as_str() {
+        "ko" => &KO,
+        "en" => &EN,
+        _ if platform::os_prefers_korean() => &KO,
+        _ => &EN,
+    }
+}
+
+/// Locale names such as `ko_KR.UTF-8`, `ko-KR` or `ko`.
+#[cfg_attr(windows, allow(dead_code))]
+fn is_korean_locale(s: &str) -> bool {
+    let s = s.trim().trim_matches('"').to_ascii_lowercase();
+    s == "ko" || s.starts_with("ko_") || s.starts_with("ko-") || s.starts_with("ko.") || s.starts_with("ko:")
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -40,11 +63,12 @@ fn main() {
     }
 
     // 사람이 터미널에서 실행하는 명령
-    if matches!(first, "install" | "uninstall" | "-h" | "--help" | "help" | "-V" | "--version") {
+    if matches!(first, "install" | "uninstall" | "config" | "-h" | "--help" | "help" | "-V" | "--version") {
         platform::attach_console();
         let result = match first {
             "install" => install::install(!args.iter().any(|a| a == "--no-auto-dismiss")),
             "uninstall" => install::uninstall(),
+            "config" => config::cli(&args[1..]),
             "-V" | "--version" => {
                 println!("claude-sticky-notify {VERSION}");
                 Ok(())
@@ -81,7 +105,8 @@ fn main() {
         return;
     }
 
-    let title = custom.unwrap_or_else(|| (if mode == "ask" { ASK_TEXT } else { DONE_TEXT }).to_string());
+    let t = texts();
+    let title = custom.unwrap_or_else(|| (if mode == "ask" { t.ask } else { t.done }).to_string());
     let project = if with_project {
         read_stdin_json()
             .and_then(|s| json::Json::parse(&s).ok())
@@ -90,8 +115,8 @@ fn main() {
         None
     };
     let sub = match project {
-        Some(p) => format!("{p} · {HINT_TEXT}"),
-        None => HINT_TEXT.to_string(),
+        Some(p) => format!("{p} · {}", t.hint),
+        None => t.hint.to_string(),
     };
     platform::show(&title, &sub);
 }
@@ -102,11 +127,37 @@ fn print_help() {
 
 Usage:
   claude-sticky-notify install [--no-auto-dismiss]   install and register Claude Code hooks
-  claude-sticky-notify uninstall                     remove hooks and the binary
+  claude-sticky-notify uninstall                     remove hooks, settings and the binary
+  claude-sticky-notify config [list]                 show settings
+  claude-sticky-notify config set <key> <value>      change a setting, e.g. config set language en
+  claude-sticky-notify config get|reset [key]        read a setting / restore defaults
+  claude-sticky-notify config path                   print the settings file path
   claude-sticky-notify done | ask | dismiss          show / close the banner (used by hooks)
       --text \"...\"      show this text instead of the default
       --no-project      do not show the project name"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn korean_locales() {
+        for s in ["ko", "ko_KR.UTF-8", "ko-KR", "KO_kr", "ko:en_US", "\"ko-KR\""] {
+            assert!(is_korean_locale(s), "{s}");
+        }
+        for s in ["", "C", "C.UTF-8", "en_US.UTF-8", "kok_IN", "POSIX"] {
+            assert!(!is_korean_locale(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn project_name_from_cwd() {
+        assert_eq!(project_name("C:\\work\\my-app\\").as_deref(), Some("my-app"));
+        assert_eq!(project_name("/home/me/my-app").as_deref(), Some("my-app"));
+        assert_eq!(project_name("/"), None);
+    }
 }
 
 /// 훅이 stdin으로 넘기는 JSON을 읽음. 파이프가 닫히지 않아도 멈추지 않도록 시간 제한을 둠.
@@ -264,6 +315,7 @@ mod platform {
         fn SetStdHandle(id: u32, h: *mut c_void) -> i32;
         fn AttachConsole(pid: u32) -> i32;
         fn SetHandleInformation(h: HANDLE, mask: u32, flags: u32) -> i32;
+        fn GetUserDefaultUILanguage() -> u16;
     }
     #[link(name = "imm32")]
     unsafe extern "system" {
@@ -333,6 +385,18 @@ mod platform {
         w_icon: i32,
         w_title: i32,
         dwm_round: bool,
+        /// Which faces the current fonts use (Korean text gets Malgun Gothic).
+        faces: Option<(bool, bool)>,
+    }
+
+    /// Hangul (or other CJK) text looks best in Malgun Gothic; Latin text in Segoe UI.
+    fn wants_cjk_font(s: &[u16]) -> bool {
+        s.iter().any(|&c| (0x1100..=0x11FF).contains(&c) || (0x2E80..=0xD7FF).contains(&c) || (0xF900..=0xFAFF).contains(&c) || (0xFF00..=0xFFEF).contains(&c))
+    }
+
+    /// Korean Windows display language (primary language id 0x12).
+    pub fn os_prefers_korean() -> bool {
+        unsafe { GetUserDefaultUILanguage() & 0x3FF == 0x12 }
     }
     thread_local!(static ST: RefCell<State> = RefCell::new(State::default()));
 
@@ -526,16 +590,19 @@ mod platform {
 
             let (w, h, round) = ST.with(|s| {
                 let mut s = s.borrow_mut();
-                if s.dpi != dx {
+                let faces = (wants_cjk_font(&s.title), wants_cjk_font(&s.sub));
+                if s.dpi != dx || s.faces != Some(faces) {
                     for f in [s.f_icon, s.f_title, s.f_sub] {
                         if !f.is_null() {
                             DeleteObject(f);
                         }
                     }
+                    let face = |cjk: bool| if cjk { "Malgun Gothic" } else { "Segoe UI" };
                     s.f_icon = make_font(sc(17), 400, "Segoe UI Symbol");
-                    s.f_title = make_font(sc(15), 700, "Malgun Gothic");
-                    s.f_sub = make_font(sc(12), 400, "Malgun Gothic");
+                    s.f_title = make_font(sc(15), if faces.0 { 700 } else { 600 }, face(faces.0));
+                    s.f_sub = make_font(sc(12), 400, face(faces.1));
                     s.dpi = dx;
+                    s.faces = Some(faces);
                 }
                 let dc = GetDC(hwnd);
                 let icon: Vec<u16> = ICON.encode_utf16().collect();
@@ -667,10 +734,17 @@ mod platform {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            // critical 긴급도 알림은 대부분의 데스크톱에서 닫을 때까지 유지됨
-            let mut c = Command::new("notify-send");
-            c.args(["-u", "critical", "-a", "Claude Code", title, sub]);
-            if !spawn(c) {
+            // critical 긴급도 알림은 대부분의 데스크톱에서 닫을 때까지 유지됨.
+            // notify-send는 알림을 보내고 바로 끝나므로 종료 코드를 확인: 알림 데몬이 없으면
+            // (WSLg, 일부 창 관리자) 실패하므로 zenity 대화상자로 대체.
+            let sent = Command::new("notify-send")
+                .args(["-u", "critical", "-a", "Claude Code", title, sub])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !sent {
                 let mut z = Command::new("zenity");
                 z.args(["--info", "--title=Claude Code", &format!("--text={title}\n{sub}")]);
                 spawn(z);
@@ -681,6 +755,29 @@ mod platform {
     pub fn dismiss() {}
 
     pub fn attach_console() {}
+
+    /// Locale environment first (what Claude Code passes to hooks). On macOS, apps started
+    /// from Finder often have no LANG, so fall back to the system language list.
+    pub fn os_prefers_korean() -> bool {
+        for var in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Some(v) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+                let v = v.to_string_lossy();
+                // LANGUAGE is a list like "ko:en"; C/POSIX mean "no preference"
+                if !matches!(v.as_ref(), "C" | "POSIX") && !v.starts_with("C.") {
+                    return super::is_korean_locale(&v);
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let Ok(out) = Command::new("defaults").args(["read", "-g", "AppleLanguages"]).stderr(Stdio::null()).output() {
+            // "(\n    \"ko-KR\",\n    \"en-US\"\n)" -> first entry
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(first) = text.trim_start_matches(|c: char| c == '(' || c.is_whitespace()).split([',', '\n']).next() {
+                return super::is_korean_locale(first);
+            }
+        }
+        false
+    }
 
     pub fn run_overlay(payload: &str) {
         let (t, s) = payload.split_once('\n').unwrap_or((payload, ""));
