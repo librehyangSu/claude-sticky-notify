@@ -1,5 +1,7 @@
 # claude-sticky-notify
 
+[![Release](https://img.shields.io/github/v/release/librehyangSu/claude-sticky-notify)](https://github.com/librehyangSu/claude-sticky-notify/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/librehyangSu/claude-sticky-notify/ci.yml?branch=main&label=CI)](https://github.com/librehyangSu/claude-sticky-notify/actions/workflows/ci.yml) [![Rust](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FlibrehyangSu%2Fclaude-sticky-notify%2Fmain%2FCargo.toml&query=%24.package%5B%27rust-version%27%5D&label=rust&suffix=%2B&color=orange&logo=rust)](Cargo.toml) [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#install) [![License](https://img.shields.io/github/license/librehyangSu/claude-sticky-notify)](LICENSE)
+
 **English** | [한국어](README.ko.md)
 
 **A Claude Code notification that stays on screen until you check it**
@@ -34,7 +36,7 @@ irm https://raw.githubusercontent.com/librehyangSu/claude-sticky-notify/main/ins
 curl -fsSL https://raw.githubusercontent.com/librehyangSu/claude-sticky-notify/main/install.sh | sh
 ```
 
-**Rust (cargo)**
+**Rust (cargo)** (Rust 1.88 or newer)
 
 ```sh
 cargo install --git https://github.com/librehyangSu/claude-sticky-notify
