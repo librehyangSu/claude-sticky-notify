@@ -65,6 +65,7 @@ Hooks pass `session_id`; send it by hand with
 - [ ] Start a new session; when Claude finishes, the done banner appears
 - [ ] A permission prompt or `AskUserQuestion` shows the ask banner
 - [ ] Sending the next prompt closes the banner (auto-close on)
+- [ ] A message from another Claude session, or a background task finishing, does not close it
 - [ ] Two sessions finish one after the other: both rows stay; answering one leaves the other
 
 ## 7. Uninstall

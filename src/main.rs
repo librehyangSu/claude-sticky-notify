@@ -110,6 +110,11 @@ fn main() {
     let id = field("session_id").or(cwd).unwrap_or_default().to_string();
 
     if mode == "dismiss" {
+        // a message from another session or a finished background task also starts a turn:
+        // only the user's own prompts close the banner
+        if field("prompt").is_some_and(|p| !typed_by_user(p)) {
+            return;
+        }
         // from a hook: only that session's item; by hand: everything
         platform::dismiss(hook.is_some().then_some(id));
         return;
@@ -123,6 +128,19 @@ fn main() {
         None => t.hint.to_string(),
     };
     platform::show(items::Item { id, title, sub });
+}
+
+/// Whether a UserPromptSubmit prompt came from the user, not from another Claude session,
+/// a coordinating agent or a background task's notification.
+fn typed_by_user(prompt: &str) -> bool {
+    const NOT_THE_USER: &[&str] = &[
+        "<cross-session-message",
+        "Another Claude session sent a message",
+        "The coordinator sent a message",
+        "<task-notification>",
+    ];
+    let p = prompt.trim_start();
+    !NOT_THE_USER.iter().any(|m| p.starts_with(m))
 }
 
 fn print_help() {
@@ -155,6 +173,16 @@ mod tests {
         for s in ["", "C", "C.UTF-8", "en_US.UTF-8", "kok_IN", "POSIX"] {
             assert!(!is_korean_locale(s), "{s}");
         }
+    }
+
+    #[test]
+    fn only_the_users_prompts() {
+        assert!(typed_by_user("fix the build"));
+        assert!(typed_by_user("what does <task-notification> mean?"));
+        assert!(!typed_by_user("<cross-session-message from=\"a\">done</cross-session-message>"));
+        assert!(!typed_by_user("Another Claude session sent a message:\n<cross-session-message>"));
+        assert!(!typed_by_user("The coordinator sent a message while you were working:\nhi"));
+        assert!(!typed_by_user("\n<task-notification>\n<task-id>x</task-id>"));
     }
 
     #[test]
