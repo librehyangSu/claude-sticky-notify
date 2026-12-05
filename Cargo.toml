@@ -1,0 +1,19 @@
+[package]
+name = "claude-sticky-notify"
+version = "0.1.0-rc.1"
+edition = "2024"
+description = "A tiny always-on-top banner that stays until you come back to Claude Code"
+license = "MIT"
+repository = "https://github.com/librehyangSu/claude-sticky-notify"
+readme = "README.md"
+keywords = ["claude-code", "notification", "sticky", "overlay", "hooks"]
+
+# 의존성 없음: Windows는 Win32 API를 직접 FFI로 호출합니다.
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

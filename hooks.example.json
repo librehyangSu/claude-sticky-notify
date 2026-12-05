@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "C:/Users/<you>/.claude/bin/claude-sticky-notify.exe done", "timeout": 10 }] }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|idle_prompt|elicitation_dialog",
+        "hooks": [{ "type": "command", "command": "C:/Users/<you>/.claude/bin/claude-sticky-notify.exe ask", "timeout": 10 }]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "C:/Users/<you>/.claude/bin/claude-sticky-notify.exe ask", "timeout": 10 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "C:/Users/<you>/.claude/bin/claude-sticky-notify.exe dismiss", "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [{ "type": "command", "command": "C:/Users/<you>/.claude/bin/claude-sticky-notify.exe dismiss", "timeout": 10 }]
+      }
+    ]
+  }
+}
