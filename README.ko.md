@@ -20,6 +20,7 @@ Claude Code가 작업을 마치거나 답을 기다리면 화면 위쪽에 배�
 
 Claude Code 세션마다 한 줄씩 쌓이므로, 여러 프로젝트가 차례로 끝나도 놓치지 않습니다.
 각 줄은 클릭하거나 그 세션에 다시 입력하면 닫히고, 우클릭하면 모두 닫힙니다.
+배너는 끌어서 옮길 수 있고, 다음 배너도 옮겨 둔 자리에 뜹니다.
 
 ## 설치
 
@@ -58,11 +59,15 @@ claude-sticky-notify install
 
 ```sh
 ~/.claude/bin/claude-sticky-notify config set language ko   # auto(기본) | en | ko
+~/.claude/bin/claude-sticky-notify config set opacity 0.8   # 0.3 ~ 1(기본, 불투명)
+~/.claude/bin/claude-sticky-notify config reset position    # 다시 화면 위 가운데로
 ~/.claude/bin/claude-sticky-notify config                   # 현재 설정 보기
 ~/.claude/bin/claude-sticky-notify config reset             # 기본값으로
 ```
 
 - `language`: 배너 언어. `auto`는 OS 표시 언어(macOS·Linux는 `LANG` 등)를 따릅니다.
+- `opacity`: 배너 불투명도. Linux에서는 컴포지팅 창 관리자가 있어야 하며, 없으면 불투명하게 그려집니다.
+- `position`: 배너가 뜨는 자리. 배너를 끌어서 옮기면 저장되고, `auto`는 마우스 포인터가 있는 화면의 위 가운데입니다.
 - 설정은 `~/.claude/claude-sticky-notify.json`에 저장되며, 바로 다음 배너부터 적용됩니다.
 
 ## 참고

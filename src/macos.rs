@@ -225,6 +225,18 @@ struct Ui {
     s_more: CGSize,
     width: f64,
     height: f64,
+    /// Saved position (fractions of the work area), None for top center.
+    pos: Option<(f64, f64)>,
+    /// Dragged during this banner's life: stay on the screen it was dragged to.
+    dragged: bool,
+    drag: Option<Drag>,
+}
+
+/// A press on the banner: becomes a drag once the pointer moves far enough.
+struct Drag {
+    start: CGPoint,
+    origin: CGPoint,
+    moving: bool,
 }
 
 thread_local!(static UI: RefCell<Option<Ui>> = const { RefCell::new(None) });
@@ -286,9 +298,13 @@ unsafe fn run(items: Items) {
             s_more: CGSize::default(),
             width: 0.0,
             height: 0.0,
+            pos: crate::config::position(),
+            dragged: false,
+            drag: None,
         };
         UI.with(|u| *u.borrow_mut() = Some(ui));
         relayout();
+        msg![(); panel, "setAlphaValue:", crate::config::opacity() => f64];
         msg![(); panel, "orderFrontRegardless"];
         objc_autoreleasePoolPop(pool);
 
@@ -301,7 +317,7 @@ unsafe fn run(items: Items) {
 unsafe fn relayout() {
     unsafe {
         let pool = objc_autoreleasePoolPush();
-        let (panel, view, width, height) = UI.with(|u| {
+        let (panel, view, width, height, pos, dragged) = UI.with(|u| {
             let mut u = u.borrow_mut();
             let ui = u.as_mut().expect("banner not initialized");
             for row in ui.rows.drain(..) {
@@ -328,22 +344,52 @@ unsafe fn relayout() {
             }
             ui.width = width.ceil();
             ui.height = ROW_HEIGHT * ui.rows.len() as f64 + if ui.more.is_null() { 0.0 } else { FOOTER_HEIGHT };
-            (ui.panel, ui.view, ui.width, ui.height)
+            (ui.panel, ui.view, ui.width, ui.height, ui.pos, ui.dragged)
         });
 
-        let area = msg_rect(screen_with_mouse(), "visibleFrame\0");
-        let frame = CGRect {
-            origin: CGPoint {
-                x: (area.origin.x + (area.size.width - width) / 2.0).round(),
-                y: (area.origin.y + area.size.height - height - TOP_MARGIN).round(),
-            },
-            size: CGSize { width, height },
-        };
+        let area = work_area(if dragged { panel_screen(panel) } else { screen_with_mouse() });
+        // place() counts down from the top of the work area; AppKit counts up from the bottom
+        let (x, from_top) = crate::place::place(top_down(area), width, height, pos, TOP_MARGIN);
+        let frame = CGRect { origin: CGPoint { x, y: area.origin.y + area.size.height - from_top - height }, size: CGSize { width, height } };
         msg![(); panel, "setFrame:display:", frame => CGRect, true => bool];
         msg![(); view, "setNeedsDisplay:", true => bool];
         msg![(); panel, "display"];
         msg![(); panel, "invalidateShadow"]; // the shadow follows the drawn rounded shape
         objc_autoreleasePoolPop(pool);
+    }
+}
+
+unsafe fn work_area(screen: Id) -> CGRect {
+    unsafe { msg_rect(screen, "visibleFrame\0") }
+}
+
+/// The work area with y measured down from its top edge, as place() expects.
+fn top_down(area: CGRect) -> crate::place::Rect {
+    crate::place::Rect { x: area.origin.x, y: 0.0, w: area.size.width, h: area.size.height }
+}
+
+/// The screen the banner is on, or the one with the mouse pointer.
+unsafe fn panel_screen(panel: Id) -> Id {
+    unsafe {
+        let s: Id = msg![Id; panel, "screen"];
+        if s.is_null() { screen_with_mouse() } else { s }
+    }
+}
+
+/// Saves where the banner was dropped, relative to the work area of its screen.
+unsafe fn save_position(panel: Id) {
+    unsafe {
+        let f = msg_rect(panel, "frame\0");
+        let area = work_area(panel_screen(panel));
+        let from_top = area.origin.y + area.size.height - (f.origin.y + f.size.height);
+        let (fx, fy) = crate::place::fractions(top_down(area), f.origin.x, from_top, f.size.width);
+        crate::config::save_position(fx, fy);
+        UI.with(|u| {
+            if let Some(ui) = u.borrow_mut().as_mut() {
+                ui.pos = Some((fx, fy));
+                ui.dragged = true;
+            }
+        });
     }
 }
 
@@ -370,6 +416,8 @@ unsafe fn register_view_class() -> Id {
         let rect_types = c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}";
         class_addMethod(cls, sel("drawRect:\0"), draw_rect as *const c_void, rect_types.as_ptr());
         class_addMethod(cls, sel("mouseDown:\0"), mouse_down as *const c_void, c"v@:@".as_ptr());
+        class_addMethod(cls, sel("mouseDragged:\0"), mouse_dragged as *const c_void, c"v@:@".as_ptr());
+        class_addMethod(cls, sel("mouseUp:\0"), mouse_up as *const c_void, c"v@:@".as_ptr());
         class_addMethod(cls, sel("rightMouseDown:\0"), right_mouse_down as *const c_void, c"v@:@".as_ptr());
         // let the first click act even though our app is never active
         class_addMethod(cls, sel("acceptsFirstMouse:\0"), accepts_first_mouse as *const c_void, c"B@:@".as_ptr());
@@ -378,8 +426,50 @@ unsafe fn register_view_class() -> Id {
     }
 }
 
-/// A click removes that row's item (the "+N" line does nothing).
-extern "C" fn mouse_down(_this: Id, _cmd: Sel, event: Id) {
+/// A press may become a drag (move the banner) or stay a click.
+extern "C" fn mouse_down(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe {
+        let start: CGPoint = msg![CGPoint; class("NSEvent\0"), "mouseLocation"];
+        UI.with(|u| {
+            if let Some(ui) = u.borrow_mut().as_mut() {
+                let origin = msg_rect(ui.panel, "frame\0").origin;
+                ui.drag = Some(Drag { start, origin, moving: false });
+            }
+        });
+    }
+}
+
+extern "C" fn mouse_dragged(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe {
+        let p: CGPoint = msg![CGPoint; class("NSEvent\0"), "mouseLocation"];
+        let to = UI.with(|u| {
+            let mut u = u.borrow_mut();
+            let ui = u.as_mut()?;
+            let d = ui.drag.as_mut()?;
+            let (dx, dy) = (p.x - d.start.x, p.y - d.start.y);
+            d.moving = d.moving || crate::place::is_drag(dx, dy, 1.0); // points, already scaled
+            d.moving.then_some((ui.panel, CGPoint { x: d.origin.x + dx, y: d.origin.y + dy }))
+        });
+        if let Some((panel, origin)) = to {
+            msg![(); panel, "setFrameOrigin:", origin => CGPoint];
+        }
+    }
+}
+
+/// After a drag: remember the place. After a click: remove that row's item (the "+N" line
+/// does nothing).
+extern "C" fn mouse_up(_this: Id, _cmd: Sel, event: Id) {
+    let drag = UI.with(|u| u.borrow_mut().as_mut().and_then(|ui| ui.drag.take()));
+    if let Some(Drag { moving: true, .. }) = drag {
+        unsafe {
+            let panel = UI.with(|u| u.borrow().as_ref().map(|ui| ui.panel));
+            if let Some(panel) = panel {
+                save_position(panel);
+                relayout(); // keeps it inside the screen
+            }
+        }
+        return;
+    }
     // window coordinates start at the bottom left; rows are counted from the top
     let p: CGPoint = unsafe { msg![CGPoint; event, "locationInWindow"] };
     let left = UI.with(|u| {

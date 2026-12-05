@@ -20,6 +20,7 @@ mod config;
 mod install;
 mod items;
 mod json;
+mod place;
 
 use std::io::{IsTerminal, Read};
 use std::time::Duration;
@@ -291,6 +292,11 @@ mod platform {
         fn SetWindowRgn(h: HWND, rgn: HANDLE, redraw: i32) -> i32;
         fn SetTimer(h: HWND, id: usize, ms: u32, f: *const c_void) -> usize;
         fn KillTimer(h: HWND, id: usize) -> i32;
+        fn SetCapture(h: HWND) -> HWND;
+        fn ReleaseCapture() -> i32;
+        fn ClientToScreen(h: HWND, p: *mut POINT) -> i32;
+        fn GetWindowRect(h: HWND, r: *mut RECT) -> i32;
+        fn SetLayeredWindowAttributes(h: HWND, key: u32, alpha: u8, flags: u32) -> i32;
     }
     #[link(name = "gdi32")]
     unsafe extern "system" {
@@ -330,6 +336,12 @@ mod platform {
     const WS_EX_TOPMOST: u32 = 0x8;
     const WS_EX_TOOLWINDOW: u32 = 0x80;
     const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+    const WS_EX_LAYERED: u32 = 0x0008_0000;
+    const LWA_ALPHA: u32 = 0x2;
+    const WM_MOUSEMOVE: u32 = 0x200;
+    const WM_LBUTTONDOWN: u32 = 0x201;
+    const WM_CAPTURECHANGED: u32 = 0x215;
+    const SWP_NOZORDER: u32 = 0x4;
     const WM_DESTROY: u32 = 0x02;
     const WM_PAINT: u32 = 0x0F;
     const WM_CLOSE: u32 = 0x10;
@@ -404,6 +416,18 @@ mod platform {
         dwm_round: bool,
         /// Which faces the current fonts use (Korean text gets Malgun Gothic).
         faces: Option<(bool, bool)>,
+        /// Saved position (fractions of the work area), None for top center.
+        pos: Option<(f64, f64)>,
+        /// Dragged during this banner's life: stay on the monitor it was dragged to.
+        dragged: bool,
+        drag: Option<Drag>,
+    }
+
+    /// A press on the banner: becomes a drag once the pointer moves far enough.
+    struct Drag {
+        start: POINT,
+        origin: POINT,
+        moving: bool,
     }
 
     /// Hangul (or other CJK) text looks best in Malgun Gothic; Latin text in Segoe UI.
@@ -540,8 +564,10 @@ mod platform {
             };
             RegisterClassExW(&wc);
             let title = wide("Claude Code");
+            let opacity = crate::config::opacity();
+            let layered = if opacity < 1.0 { WS_EX_LAYERED } else { 0 };
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | layered,
                 cls.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP,
@@ -557,6 +583,9 @@ mod platform {
             if hwnd.is_null() {
                 return;
             }
+            if layered != 0 {
+                SetLayeredWindowAttributes(hwnd, 0, (opacity * 255.0).round() as u8, LWA_ALPHA);
+            }
             let pref = DWMWCP_ROUND;
             let ok = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&pref as *const u32).cast(), 4) >= 0;
             let border = BG;
@@ -564,6 +593,7 @@ mod platform {
             ST.with(|s| {
                 let mut s = s.borrow_mut();
                 s.dwm_round = ok;
+                s.pos = crate::config::position();
                 s.bg = CreateSolidBrush(BG);
                 s.line = CreateSolidBrush(LINE);
             });
@@ -595,12 +625,19 @@ mod platform {
 
     const ICON: &str = "\u{273B}"; // ✻
 
-    /// 포그라운드 창이 있는 모니터의 상단 중앙에 배치하고 크기를 다시 계산.
-    /// 세션마다 한 줄씩, 최신 항목이 맨 위.
+    /// Sizes the banner (one row per session, newest on top) and places it on the monitor
+    /// of the foreground window, or the one it was dragged to: top center, or at the saved
+    /// position.
     unsafe fn layout(hwnd: HWND) {
         unsafe {
             let fg = GetForegroundWindow();
-            let mon = if fg.is_null() { MonitorFromWindow(null_mut(), MONITOR_DEFAULTTOPRIMARY) } else { MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) };
+            let mon = if ST.with(|s| s.borrow().dragged) {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            } else if fg.is_null() {
+                MonitorFromWindow(null_mut(), MONITOR_DEFAULTTOPRIMARY)
+            } else {
+                MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+            };
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             GetMonitorInfoW(mon, &mut mi);
             let (mut dx, mut dy) = (96u32, 96u32);
@@ -649,9 +686,8 @@ mod platform {
                 (w, s.row_h * s.rows.len() as i32 + footer, !s.dwm_round)
             });
 
-            let work = mi.rcWork;
-            let x = work.left + ((work.right - work.left) - w) / 2;
-            let y = work.top + sc(14);
+            let (x, y) = crate::place::place(area(&mi.rcWork), w as f64, h as f64, ST.with(|s| s.borrow().pos), sc(14) as f64);
+            let (x, y) = (x as i32, y as i32);
             SetWindowPos(hwnd, hwnd_topmost(), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             if round {
                 // Windows 10 등 DWM 둥근 모서리를 지원하지 않는 경우
@@ -718,6 +754,35 @@ mod platform {
     }
 
     /// After the items changed: close when none are left, otherwise lay out again.
+    /// The pointer position of a mouse message, in screen coordinates.
+    unsafe fn screen_point(hwnd: HWND, lp: isize) -> POINT {
+        let mut p = POINT { x: (lp & 0xFFFF) as u16 as i16 as i32, y: ((lp >> 16) & 0xFFFF) as u16 as i16 as i32 };
+        unsafe { ClientToScreen(hwnd, &mut p) };
+        p
+    }
+
+    fn area(r: &RECT) -> crate::place::Rect {
+        crate::place::Rect { x: r.left as f64, y: r.top as f64, w: (r.right - r.left) as f64, h: (r.bottom - r.top) as f64 }
+    }
+
+    /// Saves where the banner was dropped, relative to the work area of its monitor.
+    unsafe fn save_position(hwnd: HWND) {
+        unsafe {
+            let mut r = RECT::default();
+            GetWindowRect(hwnd, &mut r);
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+            let (fx, fy) = crate::place::fractions(area(&mi.rcWork), r.left as f64, r.top as f64, (r.right - r.left) as f64);
+            crate::config::save_position(fx, fy);
+            ST.with(|s| {
+                let mut s = s.borrow_mut();
+                s.pos = Some((fx, fy));
+                s.dragged = true;
+            });
+        }
+    }
+
+
     unsafe fn refresh(hwnd: HWND, any_left: bool) {
         unsafe {
             if any_left {
@@ -737,7 +802,48 @@ mod platform {
                 }
                 WM_ERASEBKGND => 1,
                 WM_MOUSEACTIVATE => MA_NOACTIVATE,
+                WM_LBUTTONDOWN => {
+                    // the press may become a drag (move the banner) or stay a click
+                    let start = screen_point(hwnd, lp);
+                    let mut r = RECT::default();
+                    GetWindowRect(hwnd, &mut r);
+                    ST.with(|s| s.borrow_mut().drag = Some(Drag { start, origin: POINT { x: r.left, y: r.top }, moving: false }));
+                    SetCapture(hwnd);
+                    0
+                }
+                WM_MOUSEMOVE => {
+                    let p = screen_point(hwnd, lp);
+                    let to = ST.with(|s| {
+                        let mut s = s.borrow_mut();
+                        let scale = s.dpi.max(96) as f64 / 96.0;
+                        let d = s.drag.as_mut()?;
+                        let (dx, dy) = (p.x - d.start.x, p.y - d.start.y);
+                        d.moving = d.moving || crate::place::is_drag(dx as f64, dy as f64, scale);
+                        d.moving.then_some((d.origin.x + dx, d.origin.y + dy))
+                    });
+                    if let Some((x, y)) = to {
+                        SetWindowPos(hwnd, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                    0
+                }
+                WM_CAPTURECHANGED => {
+                    // capture lost without a button release (e.g. another window took it)
+                    let dropped = ST.with(|s| s.borrow_mut().drag.take()).is_some_and(|d| d.moving);
+                    if dropped {
+                        save_position(hwnd);
+                        layout(hwnd);
+                    }
+                    0
+                }
                 WM_LBUTTONUP => {
+                    let drag = ST.with(|s| s.borrow_mut().drag.take());
+                    ReleaseCapture(); // WM_CAPTURECHANGED finds no drag left
+                    if drag.is_some_and(|d| d.moving) {
+                        // dropped: remember the place, and re-fit fonts to that monitor's DPI
+                        save_position(hwnd);
+                        layout(hwnd);
+                        return 0;
+                    }
                     // a click removes that row's item (the "+N" line does nothing)
                     let y = ((lp >> 16) & 0xFFFF) as u16 as i16 as i32;
                     let left = ST.with(|s| {
