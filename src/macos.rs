@@ -29,8 +29,10 @@ pub fn run_overlay(payload: &str) {
     if unix::send(&msg) {
         return; // a banner is already up and now has this item
     }
-    if !unix::listen(on_message) {
-        unix::send(&msg); // another hook started a banner at the same moment
+    // Normally this process becomes the banner that later hooks talk to. If another hook
+    // started one at the same moment, hand the item over; if there is no usable socket at
+    // all, show this item anyway (it just cannot be updated).
+    if !unix::listen(on_message) && unix::send(&msg) {
         return;
     }
     let mut items = Items::default();
