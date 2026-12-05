@@ -24,8 +24,8 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - [ ] `echo '{"cwd":"/x/my-app"}' | $BIN done` shows "Task complete · my-app"
 - [ ] `echo '{"cwd":"/x/my-app"}' | $BIN ask` shows "Waiting for your response"
 - [ ] The command returns at once (`time` well under 1 s): Claude Code waits for hooks
-- [ ] The banner stays until clicked; `$BIN dismiss` closes it (Windows, macOS)
-- [ ] A second `done` while a banner is up updates it instead of opening another (Windows, macOS)
+- [ ] The banner stays until clicked; `$BIN dismiss` closes it
+- [ ] A second `done` while a banner is up updates it instead of opening another
 - [ ] The banner never takes keyboard focus away from the app you are typing in
 - [ ] It appears on the screen you are using (Windows: the active window's; macOS: the mouse pointer's)
 
@@ -59,9 +59,11 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - The banner shows on every Space and over full-screen apps; no Dock icon appears.
 - Light and dark mode, Retina and non-Retina screens, and a second monitor.
 
-**Linux** (currently a stand-in: `notify-send -u critical`, falling back to `zenity --info`)
+**Linux** (native X11 banner with cairo/pango, loaded at run time; CI also runs it on Xvfb
+in the `linux-banner` job, with and without a compositor, and keeps screenshots)
 
-- Test GNOME and KDE, on X11 and Wayland.
-- Without a notification daemon (minimal window managers, WSLg) `notify-send` fails and
-  `zenity` is used; with neither installed nothing is shown.
-- Critical notifications stay until dismissed on GNOME and KDE; other daemons may time them out.
+- Test GNOME and KDE, on X11 and Wayland (the banner uses XWayland there).
+- With a compositor the corners are transparent; without one the window is shaped.
+- HiDPI: the size follows `Xft.dpi`.
+- No X server, or no libX11 / cairo / pango: falls back to `notify-send -u critical`, then
+  `zenity`. WSLg does not show the banner window, so it is not a useful test target.

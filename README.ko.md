@@ -66,7 +66,7 @@ claude-sticky-notify install
 
 - 상주 프로그램이 아닙니다. 배너가 떠 있는 동안만 실행되며, Windows에서 메모리 약 100KB를 씁니다.
 - 클릭으로만 닫히게 하려면 `~/.claude/bin/claude-sticky-notify install --no-auto-dismiss`를 실행하세요.
-- Windows와 macOS는 배너를 직접 그립니다. Linux는 현재 데스크톱 알림으로 대신 표시합니다.
+- 모든 OS에서 배너를 직접 그립니다. Linux는 X11 창으로 그리며(Wayland 데스크톱은 XWayland 사용), X 서버가 없으면 데스크톱 알림으로 대신 표시합니다.
 - 특정 버전을 설치하려면 설치 명령 전에 환경 변수 `CLAUDE_STICKY_NOTIFY_VERSION`에 태그(예: `v0.1.0`)를 지정하세요.
 
 ## 개발

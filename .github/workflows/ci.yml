@@ -59,3 +59,63 @@ jobs:
           path: shots/
           retention-days: 7
           if-no-files-found: ignore
+
+  # The same on a virtual X server, without and with a compositor (shaped window vs.
+  # transparent corners), in Korean, and the notification fallback when there is no display.
+  linux-banner:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xcompmgr imagemagick fonts-nanum libpangocairo-1.0-0 libxrandr2
+      - run: cargo build --release --locked
+      - name: Show, update and dismiss the banner
+        run: |
+          set -eu
+          bin=$PWD/target/release/claude-sticky-notify
+          export CLAUDE_CONFIG_DIR=$(mktemp -d)
+          banners() { pgrep -f "claude-sticky-notify --show" | wc -l | tr -d ' '; }
+          mkdir -p shots
+          Xvfb :99 -screen 0 1280x400x24 & sleep 1
+          export DISPLAY=:99
+
+          check() { # $1: screenshot name
+            start=$(date +%s)
+            out=$(echo '{"cwd":"/home/me/my-app"}' | "$bin" done)   # would block if the banner held the pipe
+            [ $(( $(date +%s) - start )) -lt 3 ] || { echo "hook did not return at once"; exit 1; }
+            sleep 1
+            [ "$(banners)" = 1 ] || { echo "banner is not running"; exit 1; }
+            echo '{"cwd":"/home/me/my-app"}' | "$bin" ask
+            sleep 1
+            [ "$(banners)" = 1 ] || { echo "expected the same single banner"; exit 1; }
+            import -window root -crop 1280x120+0+0 "shots/$1.png"
+            grep -E 'VmRSS|RssAnon' "/proc/$(pgrep -f 'claude-sticky-notify --show')/status" | tr -s ' \t' ' '
+            "$bin" dismiss
+            sleep 1
+            [ "$(banners)" = 0 ] || { echo "dismiss did not close the banner"; exit 1; }
+          }
+
+          check plain
+          xcompmgr & comp=$!; sleep 1
+          check composited
+          "$bin" config set language ko
+          check korean
+          kill $comp
+
+          # no display -> desktop notification (stub notify-send records the call)
+          mkdir -p stub
+          printf '#!/bin/sh\necho "$*" >> %s/notify.log\n' "$PWD" > stub/notify-send
+          chmod +x stub/notify-send
+          echo '{"cwd":"/home/me/my-app"}' | env -u DISPLAY PATH="$PWD/stub:$PATH" "$bin" done
+          sleep 2
+          cat notify.log
+          grep -q 'my-app' notify.log || { echo "fallback notification was not sent"; exit 1; }
+          echo ok
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-banner
+          path: shots/
+          retention-days: 7
+          if-no-files-found: ignore
