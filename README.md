@@ -59,6 +59,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 
 ```sh
 ~/.claude/bin/claude-sticky-notify config set language en   # auto (default) | en | ko
+~/.claude/bin/claude-sticky-notify config set theme auto     # clay (default) | auto | light | dark
 ~/.claude/bin/claude-sticky-notify config set opacity 0.8   # 0.3 to 1 (default, opaque)
 ~/.claude/bin/claude-sticky-notify config reset position    # back to the top center
 ~/.claude/bin/claude-sticky-notify config                   # show current settings
@@ -66,6 +67,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 ```
 
 - `language`: banner language. `auto` follows the OS display language (`LANG` and friends on macOS and Linux).
+- `theme`: banner colors. `clay` is Claude's color; `light` and `dark` are neutral with only the ✻ mark in clay; `auto` follows the OS light/dark mode (on Linux, GNOME's `color-scheme` or `GTK_THEME`). Every theme keeps text at WCAG AA contrast.
 - `opacity`: how see-through the banner is. On Linux it needs a compositing window manager; without one the banner stays opaque.
 - `position`: where the banner opens. Dragging the banner sets it; `auto` is the top center of the screen with the mouse pointer.
 - Settings live in `~/.claude/claude-sticky-notify.json` and apply from the next banner.

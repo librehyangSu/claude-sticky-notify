@@ -27,6 +27,12 @@ enum Kind {
 
 const KEYS: &[Key] = &[
     Key { name: "language", default: "auto", kind: Kind::Choice(&["auto", "en", "ko"]), help: "banner language; auto follows the OS language" },
+    Key {
+        name: "theme",
+        default: "clay",
+        kind: Kind::Choice(&["clay", "auto", "light", "dark"]),
+        help: "banner colors; auto follows the OS light/dark mode",
+    },
     Key { name: "opacity", default: "1", kind: Kind::Range(0.3, 1.0), help: "banner opacity, from 0.3 to 1 (fully opaque)" },
     Key {
         name: "position",
