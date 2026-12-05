@@ -325,8 +325,8 @@ unsafe fn run(items: Items) {
     }
 }
 
-/// Rebuilds the rows from the items (newest first), resizes, and moves the banner to the top
-/// center of the screen with the mouse pointer (where the user is looking).
+/// Rebuilds the rows from the items (newest first), resizes, and places the banner on the screen
+/// with the mouse pointer (or the one it was dragged to): top center, or the saved position.
 unsafe fn relayout() {
     unsafe {
         let pool = objc_autoreleasePoolPush();

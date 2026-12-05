@@ -179,7 +179,7 @@ struct XRectangle {
     height: u16,
 }
 
-/// XEvent is a 24-long union; only the type and a button event's y and button are read.
+/// XEvent is a 24-long union; only the few fields below are read.
 #[repr(C)]
 struct XEvent([c_long; 24]);
 impl XEvent {
@@ -492,8 +492,8 @@ impl Banner {
         }
     }
 
-    /// Lays the items out as rows (newest first), resizes, and moves the banner to the top
-    /// center of the monitor with the mouse pointer.
+    /// Lays the items out as rows (newest first), resizes, and places the banner on the monitor
+    /// with the mouse pointer (or the one it was dragged to): top center, or the saved position.
     unsafe fn relayout(&mut self) {
         unsafe {
             let mut icon = self.icon;
