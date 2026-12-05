@@ -187,6 +187,11 @@ impl XEvent {
         self.0[0] as c_int
     }
     /// XButtonEvent.y (offset 68 on LP64), relative to the window
+    /// XButtonEvent / XMotionEvent .x_root and .y_root (offsets 72 and 76 on LP64)
+    fn root_xy(&self) -> (c_int, c_int) {
+        let at = |off: usize| unsafe { *(self.0.as_ptr().cast::<u8>().add(off).cast::<c_int>()) };
+        (at(72), at(76))
+    }
     fn y(&self) -> c_int {
         unsafe { *(self.0.as_ptr().cast::<u8>().add(68).cast::<c_int>()) }
     }
@@ -245,6 +250,9 @@ dylib!(Cairo ["libcairo.so.2\0", "libcairo.so\0"] {
     fn cairo_set_operator(Ptr, c_int);
     fn cairo_set_source_rgba(Ptr, f64, f64, f64, f64);
     fn cairo_paint(Ptr);
+    fn cairo_push_group(Ptr);
+    fn cairo_pop_group_to_source(Ptr);
+    fn cairo_paint_with_alpha(Ptr, f64);
     fn cairo_new_sub_path(Ptr);
     fn cairo_arc(Ptr, f64, f64, f64, f64, f64);
     fn cairo_close_path(Ptr);
@@ -296,6 +304,15 @@ fn corner_insets(h: i32, r: i32) -> Vec<i32> {
         .collect()
 }
 
+/// A press on the banner: pointer and window position at the press (root coordinates),
+/// and whether it became a drag.
+#[derive(Clone, Copy)]
+struct Drag {
+    start: (i32, i32),
+    origin: (i32, i32),
+    moving: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Text {
     layout: Ptr,
@@ -328,6 +345,15 @@ struct Banner {
     row_h: i32,
     w: i32,
     h: i32,
+    /// where the window is (top-left, root coordinates)
+    wx: i32,
+    wy: i32,
+    opacity: f64,
+    /// Saved position (fractions of the work area), None for top center.
+    pos: Option<(f64, f64)>,
+    /// Dragged during this banner's life: stay on the monitor it was dragged to.
+    dragged: bool,
+    drag: Option<Drag>,
 }
 
 impl Banner {
@@ -363,12 +389,13 @@ impl Banner {
             const EXPOSURE: c_long = 1 << 15;
             const BUTTON_PRESS: c_long = 1 << 2;
             const BUTTON_RELEASE: c_long = 1 << 3;
+            const BUTTON1_MOTION: c_long = 1 << 8;
             const XC_HAND2: c_uint = 60;
             let mut attrs: XSetWindowAttributes = std::mem::zeroed();
             attrs.background_pixel = if argb { 0 } else { 0xD97757 };
             attrs.border_pixel = 0;
             attrs.override_redirect = 1; // no focus, no decorations, our own position
-            attrs.event_mask = EXPOSURE | BUTTON_PRESS | BUTTON_RELEASE;
+            attrs.event_mask = EXPOSURE | BUTTON_PRESS | BUTTON_RELEASE | BUTTON1_MOTION;
             attrs.colormap = colormap;
             attrs.cursor = (x.XCreateFontCursor)(dpy, XC_HAND2);
             const CW_BACK_PIXEL: c_ulong = 1 << 1;
@@ -433,6 +460,12 @@ impl Banner {
                 row_h: 0,
                 w: 0,
                 h: 0,
+                wx: 0,
+                wy: 0,
+                opacity: crate::config::opacity(),
+                pos: crate::config::position(),
+                dragged: false,
+                drag: None,
             })
         }
     }
@@ -479,11 +512,10 @@ impl Banner {
             self.w = w;
             self.h = self.row_h * self.shown as i32 + if self.has_more { self.sc(FOOTER_HEIGHT) } else { 0 };
 
-            let (mx, my, mw, mh) = self.monitor_with_pointer();
-            let top = self.work_area_top(my, mh);
-            let x = mx + (mw - self.w) / 2;
-            let y = top + self.sc(10.0);
-            (self.x.XMoveResizeWindow)(self.dpy, self.win, x, y, self.w as c_uint, self.h as c_uint);
+            let area = self.work_area();
+            let (x, y) = crate::place::place(area, self.w as f64, self.h as f64, self.pos, self.sc(10.0) as f64);
+            (self.wx, self.wy) = (x as i32, y as i32);
+            (self.x.XMoveResizeWindow)(self.dpy, self.win, self.wx, self.wy, self.w as c_uint, self.h as c_uint);
             (self.cairo.cairo_xlib_surface_set_size)(self.surface, self.w, self.h);
             if !self.argb {
                 self.shape();
@@ -501,10 +533,34 @@ impl Banner {
         unsafe { self.relayout() }
     }
 
-    unsafe fn monitor_with_pointer(&self) -> (i32, i32, i32, i32) {
+    /// The work area of the monitor with the mouse pointer, or of the one the banner was
+    /// dragged to.
+    unsafe fn work_area(&self) -> crate::place::Rect {
         unsafe {
-            let (mut r, mut c, mut px, mut py, mut wx, mut wy, mut m) = (0, 0, 0, 0, 0, 0, 0);
-            (self.x.XQueryPointer)(self.dpy, self.root, &mut r, &mut c, &mut px, &mut py, &mut wx, &mut wy, &mut m);
+            let (px, py) = if self.dragged {
+                (self.wx + self.w / 2, self.wy + self.h / 2)
+            } else {
+                let (mut r, mut c, mut px, mut py, mut wx, mut wy, mut m) = (0, 0, 0, 0, 0, 0, 0);
+                (self.x.XQueryPointer)(self.dpy, self.root, &mut r, &mut c, &mut px, &mut py, &mut wx, &mut wy, &mut m);
+                (px, py)
+            };
+            let (mx, my, mw, mh) = self.monitor_at(px, py);
+            let top = self.work_area_top(my, mh);
+            crate::place::Rect { x: mx as f64, y: top as f64, w: mw as f64, h: (my + mh - top) as f64 }
+        }
+    }
+
+    /// Saves where the banner was dropped, relative to the work area of its monitor.
+    unsafe fn save_position(&mut self) {
+        self.dragged = true;
+        let area = unsafe { self.work_area() };
+        let (fx, fy) = crate::place::fractions(area, self.wx as f64, self.wy as f64, self.w as f64);
+        crate::config::save_position(fx, fy);
+        self.pos = Some((fx, fy));
+    }
+
+    unsafe fn monitor_at(&self, px: i32, py: i32) -> (i32, i32, i32, i32) {
+        unsafe {
             if let Some(xr) = &self.xrandr {
                 let mut n = 0;
                 let list = (xr.XRRGetMonitors)(self.dpy, self.root, 1, &mut n);
@@ -574,6 +630,12 @@ impl Banner {
                 (c.cairo_paint)(cr);
                 (c.cairo_set_operator)(cr, OVER);
             }
+            // translucent banner: draw it as one group, then paint that with the opacity
+            // (needs a compositor; a shaped window without one is always opaque)
+            let translucent = self.argb && self.opacity < 1.0;
+            if translucent {
+                (c.cairo_push_group)(cr);
+            }
             let (w, h, r) = (self.w as f64, self.h as f64, self.sc(10.0) as f64);
             let deg = std::f64::consts::PI / 180.0;
             (c.cairo_new_sub_path)(cr);
@@ -614,6 +676,10 @@ impl Banner {
                 divider(y0);
                 put(&self.more, FG_DIM, text_x, y0, self.h - y0);
             }
+            if translucent {
+                (c.cairo_pop_group_to_source)(cr);
+                (c.cairo_paint_with_alpha)(cr, self.opacity);
+            }
             (c.cairo_destroy)(cr);
             (c.cairo_surface_flush)(self.surface);
             (self.x.XFlush)(self.dpy);
@@ -634,9 +700,29 @@ impl Banner {
                     let mut ev = XEvent([0; 24]);
                     (self.x.XNextEvent)(self.dpy, &mut ev);
                     const EXPOSE: c_int = 12;
+                    const BUTTON_PRESS: c_int = 4;
                     const BUTTON_RELEASE: c_int = 5;
+                    const MOTION_NOTIFY: c_int = 6;
                     match (ev.kind(), ev.button()) {
                         (EXPOSE, _) => self.draw(),
+                        // a press may become a drag (move the banner) or stay a click
+                        (BUTTON_PRESS, 1) => self.drag = Some(Drag { start: ev.root_xy(), origin: (self.wx, self.wy), moving: false }),
+                        (MOTION_NOTIFY, _) => {
+                            if let Some(d) = self.drag.as_mut() {
+                                let (px, py) = ev.root_xy();
+                                let (dx, dy) = (px - d.start.0, py - d.start.1);
+                                d.moving = d.moving || crate::place::is_drag(dx as f64, dy as f64, self.scale);
+                                if d.moving {
+                                    (self.wx, self.wy) = (d.origin.0 + dx, d.origin.1 + dy);
+                                    (self.x.XMoveResizeWindow)(self.dpy, self.win, self.wx, self.wy, self.w as c_uint, self.h as c_uint);
+                                }
+                            }
+                        }
+                        (BUTTON_RELEASE, 1) if self.drag.take().is_some_and(|d| d.moving) => {
+                            // dropped: remember the place (and keep it on screen)
+                            self.save_position();
+                            self.relayout();
+                        }
                         // a click removes that row's item (the "+N" line does nothing)
                         (BUTTON_RELEASE, 1) => {
                             let row = (ev.y().max(0) / self.row_h.max(1)) as usize;

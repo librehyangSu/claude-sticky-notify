@@ -20,7 +20,7 @@ Unlike OS notifications that fade after a few seconds, it stays until you close 
 
 Each Claude Code session gets its own row, so when several projects finish one after another,
 none of them is lost. A row closes when you click it or type in that session again;
-right-click clears them all.
+right-click clears them all. Drag the banner to move it; later banners open where you left it.
 
 ## Install
 
@@ -59,11 +59,15 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 
 ```sh
 ~/.claude/bin/claude-sticky-notify config set language en   # auto (default) | en | ko
+~/.claude/bin/claude-sticky-notify config set opacity 0.8   # 0.3 to 1 (default, opaque)
+~/.claude/bin/claude-sticky-notify config reset position    # back to the top center
 ~/.claude/bin/claude-sticky-notify config                   # show current settings
 ~/.claude/bin/claude-sticky-notify config reset             # back to defaults
 ```
 
 - `language`: banner language. `auto` follows the OS display language (`LANG` and friends on macOS and Linux).
+- `opacity`: how see-through the banner is. On Linux it needs a compositing window manager; without one the banner stays opaque.
+- `position`: where the banner opens. Dragging the banner sets it; `auto` is the top center of the screen with the mouse pointer.
 - Settings live in `~/.claude/claude-sticky-notify.json` and apply from the next banner.
 
 ## Notes

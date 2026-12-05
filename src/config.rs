@@ -11,11 +11,46 @@ use std::path::{Path, PathBuf};
 struct Key {
     name: &'static str,
     default: &'static str,
-    values: &'static [&'static str],
+    kind: Kind,
     help: &'static str,
 }
 
-const KEYS: &[Key] = &[Key { name: "language", default: "auto", values: &["auto", "en", "ko"], help: "banner language; auto follows the OS language" }];
+enum Kind {
+    /// One of these words.
+    Choice(&'static [&'static str]),
+    /// A number in this range (stored as a JSON number).
+    Range(f64, f64),
+    /// `auto`, or `x,y`: where the banner goes, as fractions of the screen's work area
+    /// (x of the banner's center from the left, y of its top edge from the top).
+    Position,
+}
+
+const KEYS: &[Key] = &[
+    Key { name: "language", default: "auto", kind: Kind::Choice(&["auto", "en", "ko"]), help: "banner language; auto follows the OS language" },
+    Key { name: "opacity", default: "1", kind: Kind::Range(0.3, 1.0), help: "banner opacity, from 0.3 to 1 (fully opaque)" },
+    Key {
+        name: "position",
+        default: "auto",
+        kind: Kind::Position,
+        help: "auto (top center), or x,y as fractions of the screen; drag the banner to set it",
+    },
+];
+
+impl Kind {
+    fn describe(&self) -> String {
+        match self {
+            Kind::Choice(values) => values.join(" | "),
+            Kind::Range(min, max) => format!("{min} - {max}"),
+            Kind::Position => "auto | x,y".into(),
+        }
+    }
+}
+
+/// A fraction 0..=1 as stored: at most three decimals, no trailing zeros.
+fn fraction(v: f64) -> String {
+    let s = format!("{:.3}", v);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
 
 const USAGE: &str = "usage: claude-sticky-notify config [list | get <key> | set <key> <value> | reset [key] | path]";
 
@@ -31,20 +66,39 @@ fn find(name: &str) -> Result<&'static Key, String> {
 }
 
 /// The value the banner uses: the stored one if it is valid, otherwise the default.
-fn resolve<'a>(cfg: Option<&'a Json>, key: &'static Key) -> &'a str {
-    cfg.and_then(|c| c.get(key.name))
-        .and_then(Json::as_str)
-        .filter(|v| key.values.contains(v))
-        .unwrap_or(key.default)
+fn resolve(cfg: Option<&Json>, key: &'static Key) -> String {
+    let raw = cfg.and_then(|c| c.get(key.name)).and_then(|v| match v {
+        Json::Str(s) | Json::Num(s) => Some(s.as_str()),
+        _ => None,
+    });
+    raw.and_then(|v| validate(key, v).ok()).unwrap_or_else(|| key.default.to_string())
 }
 
 /// Checks a value for `set`; returns its normalized form.
 fn validate(key: &Key, value: &str) -> Result<String, String> {
     let v = value.trim().to_ascii_lowercase();
-    if key.values.contains(&v.as_str()) {
-        Ok(v)
-    } else {
-        Err(format!("invalid value for {}: {value} (expected one of: {})", key.name, key.values.join(", ")))
+    let invalid = || format!("invalid value for {}: {value} (expected {})", key.name, key.kind.describe());
+    let number = |s: &str| s.trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    match key.kind {
+        Kind::Choice(values) => values.contains(&v.as_str()).then_some(v).ok_or_else(invalid),
+        Kind::Range(min, max) => number(&v).filter(|n| (min..=max).contains(n)).map(fraction).ok_or_else(invalid),
+        Kind::Position if v == "auto" => Ok(v),
+        Kind::Position => {
+            let (x, y) = v.split_once(',').ok_or_else(invalid)?;
+            let unit = |s: &str| number(s).filter(|n| (0.0..=1.0).contains(n));
+            match (unit(x), unit(y)) {
+                (Some(x), Some(y)) => Ok(format!("{},{}", fraction(x), fraction(y))),
+                _ => Err(invalid()),
+            }
+        }
+    }
+}
+
+/// The JSON a normalized value is stored as.
+fn stored(key: &Key, value: &str) -> Json {
+    match key.kind {
+        Kind::Range(..) => Json::Num(value.to_string()),
+        _ => Json::Str(value.to_string()),
     }
 }
 
@@ -92,7 +146,32 @@ pub fn remove(path: &Path) -> Result<(), String> {
 pub fn get(name: &str) -> String {
     let Ok(key) = find(name) else { return String::new() };
     let cfg = path().ok().and_then(|p| read_lenient(&p));
-    resolve(cfg.as_ref(), key).to_string()
+    resolve(cfg.as_ref(), key)
+}
+
+/// Banner opacity, 0.3..=1.
+pub fn opacity() -> f64 {
+    get("opacity").parse().unwrap_or(1.0)
+}
+
+/// Saved banner position (fractions of the work area), or None for the default.
+pub fn position() -> Option<(f64, f64)> {
+    let v = get("position");
+    let (x, y) = v.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+/// Remembers where the banner was dragged. A settings file that cannot be parsed is
+/// left alone (the position is then just not saved).
+pub fn save_position(x: f64, y: f64) {
+    let Ok(path) = path() else { return };
+    let Ok(key) = find("position") else { return };
+    let Ok(value) = validate(key, &format!("{},{}", x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))) else { return };
+    let Ok(mut cfg) = read_strict(&path) else { return };
+    if let Some(v) = cfg.entry(key.name, Json::Null) {
+        *v = stored(key, &value);
+        let _ = write(&path, &cfg);
+    }
 }
 
 /// `claude-sticky-notify config ...`
@@ -106,7 +185,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
                 let value = resolve(cfg.as_ref(), key);
                 let note = if value == key.default { " (default)" } else { "" };
                 println!("{} = {value}{note}", key.name);
-                println!("    {} [{}]", key.help, key.values.join(" | "));
+                println!("    {} [{}]", key.help, key.kind.describe());
             }
             println!("file: {}", path.display());
         }
@@ -120,7 +199,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
             let key = find(name)?;
             let value = validate(key, value)?;
             let mut cfg = read_strict(&path)?;
-            *cfg.entry(key.name, Json::Null).ok_or("the config file is not a JSON object")? = Json::Str(value.clone());
+            *cfg.entry(key.name, Json::Null).ok_or("the config file is not a JSON object")? = stored(key, &value);
             write(&path, &cfg)?;
             println!("{} = {value}", key.name);
         }
@@ -172,6 +251,33 @@ mod tests {
         assert_eq!(validate(language(), " EN ").unwrap(), "en");
         assert!(validate(language(), "fr").is_err());
         assert!(find("colour").is_err());
+    }
+
+    #[test]
+    fn opacity_values() {
+        let key = find("opacity").unwrap();
+        assert_eq!(validate(key, "0.8").unwrap(), "0.8");
+        assert_eq!(validate(key, "1.0").unwrap(), "1");
+        assert_eq!(validate(key, ".30").unwrap(), "0.3");
+        for bad in ["0.2", "1.1", "abc", "NaN", "inf", ""] {
+            assert!(validate(key, bad).is_err(), "{bad}");
+        }
+        // stored as a number, read back from a number or a string
+        assert_eq!(stored(key, "0.8"), Json::Num("0.8".into()));
+        assert_eq!(resolve(Some(&parse(r#"{"opacity": 0.5}"#).unwrap()), key), "0.5");
+        assert_eq!(resolve(Some(&parse(r#"{"opacity": "0.5"}"#).unwrap()), key), "0.5");
+        assert_eq!(resolve(Some(&parse(r#"{"opacity": 0.1}"#).unwrap()), key), "1");
+    }
+
+    #[test]
+    fn position_values() {
+        let key = find("position").unwrap();
+        assert_eq!(validate(key, "AUTO").unwrap(), "auto");
+        assert_eq!(validate(key, "0.5, 0.25").unwrap(), "0.5,0.25");
+        assert_eq!(validate(key, "0.33333,0").unwrap(), "0.333,0");
+        for bad in ["0.5", "1.5,0", "0,-0.1", "a,b", "0.5,0.5,0.5"] {
+            assert!(validate(key, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
