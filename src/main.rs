@@ -55,7 +55,7 @@ fn main() {
             }
         };
         if let Err(e) = result {
-            eprintln!("오류: {e}");
+            eprintln!("error: {e}");
             std::process::exit(1);
         }
         return;
@@ -98,14 +98,14 @@ fn main() {
 
 fn print_help() {
     println!(
-        "claude-sticky-notify {VERSION} — 확인할 때까지 화면에 남아 있는 Claude Code 알림
+        "claude-sticky-notify {VERSION} - a Claude Code notification that stays on screen until you check it
 
-사용법:
-  claude-sticky-notify install [--no-auto-dismiss]   설치 및 Claude Code 훅 등록
-  claude-sticky-notify uninstall                     훅 제거 및 삭제
-  claude-sticky-notify done | ask | dismiss          알림 표시 / 닫기 (훅에서 사용)
-      --text \"문구\"     기본 문구 대신 표시
-      --no-project      프로젝트 이름 표시 안 함"
+Usage:
+  claude-sticky-notify install [--no-auto-dismiss]   install and register Claude Code hooks
+  claude-sticky-notify uninstall                     remove hooks and the binary
+  claude-sticky-notify done | ask | dismiss          show / close the banner (used by hooks)
+      --text \"...\"      show this text instead of the default
+      --no-project      do not show the project name"
     );
 }
 

@@ -59,7 +59,7 @@ impl Json {
         let v = p.value()?;
         p.ws();
         if p.i != p.s.len() {
-            return Err(format!("JSON 뒤에 불필요한 문자 (위치 {})", p.i));
+            return Err(format!("unexpected trailing characters at byte {}", p.i));
         }
         Ok(v)
     }
@@ -84,7 +84,7 @@ impl Parser<'_> {
         }
     }
     fn err<T>(&self, what: &str) -> Result<T, String> {
-        Err(format!("{what} (위치 {})", self.i))
+        Err(format!("{what} at byte {}", self.i))
     }
     fn eat(&mut self, lit: &str) -> bool {
         if self.s[self.i..].starts_with(lit.as_bytes()) {
@@ -107,12 +107,12 @@ impl Parser<'_> {
                 loop {
                     self.ws();
                     if self.s.get(self.i) != Some(&b'"') {
-                        return self.err("키가 필요합니다");
+                        return self.err("expected a key");
                     }
                     let k = self.string()?;
                     self.ws();
                     if !self.eat(":") {
-                        return self.err("':'가 필요합니다");
+                        return self.err("expected ':'");
                     }
                     let v = self.value()?;
                     m.push((k, v));
@@ -123,7 +123,7 @@ impl Parser<'_> {
                     if self.eat("}") {
                         return Ok(Json::Obj(m));
                     }
-                    return self.err("',' 또는 '}'가 필요합니다");
+                    return self.err("expected ',' or '}'");
                 }
             }
             Some(b'[') => {
@@ -142,7 +142,7 @@ impl Parser<'_> {
                     if self.eat("]") {
                         return Ok(Json::Arr(a));
                     }
-                    return self.err("',' 또는 ']'가 필요합니다");
+                    return self.err("expected ',' or ']'");
                 }
             }
             Some(b'"') => Ok(Json::Str(self.string()?)),
@@ -156,24 +156,24 @@ impl Parser<'_> {
                 }
                 Ok(Json::Num(String::from_utf8_lossy(&self.s[st..self.i]).into_owned()))
             }
-            _ => self.err("올바르지 않은 값"),
+            _ => self.err("invalid value"),
         }
     }
     fn hex4(&mut self) -> Result<u32, String> {
         let h = self.s.get(self.i..self.i + 4).and_then(|b| std::str::from_utf8(b).ok()).and_then(|t| u32::from_str_radix(t, 16).ok());
         self.i += 4;
-        h.ok_or_else(|| format!("잘못된 \\u 이스케이프 (위치 {})", self.i))
+        h.ok_or_else(|| format!("invalid \\u escape at byte {}", self.i))
     }
     fn string(&mut self) -> Result<String, String> {
         self.i += 1; // 여는 따옴표
         let mut buf: Vec<u8> = Vec::new();
         loop {
-            let Some(&c) = self.s.get(self.i) else { return self.err("문자열이 끝나지 않았습니다") };
+            let Some(&c) = self.s.get(self.i) else { return self.err("unterminated string") };
             self.i += 1;
             match c {
-                b'"' => return String::from_utf8(buf).map_err(|_| "UTF-8이 아닌 문자열".into()),
+                b'"' => return String::from_utf8(buf).map_err(|_| "string is not valid UTF-8".into()),
                 b'\\' => {
-                    let Some(&e) = self.s.get(self.i) else { return self.err("잘못된 이스케이프") };
+                    let Some(&e) = self.s.get(self.i) else { return self.err("invalid escape") };
                     self.i += 1;
                     let ch = match e {
                         b'"' => '"',
@@ -194,7 +194,7 @@ impl Parser<'_> {
                             };
                             char::from_u32(cp).unwrap_or('\u{FFFD}')
                         }
-                        _ => return self.err("잘못된 이스케이프"),
+                        _ => return self.err("invalid escape"),
                     };
                     let mut tmp = [0u8; 4];
                     buf.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());

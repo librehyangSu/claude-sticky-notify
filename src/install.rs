@@ -13,7 +13,7 @@ fn claude_dir() -> Result<PathBuf, String> {
         return Ok(PathBuf::from(d));
     }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    home.map(|h| PathBuf::from(h).join(".claude")).ok_or_else(|| "홈 디렉터리를 찾을 수 없습니다".into())
+    home.map(|h| PathBuf::from(h).join(".claude")).ok_or_else(|| "could not find the home directory".into())
 }
 
 fn exe_name() -> &'static str {
@@ -64,10 +64,10 @@ fn load_settings(path: &Path) -> Result<Json, String> {
     if !path.exists() {
         return Ok(Json::Obj(Vec::new()));
     }
-    let text = fs::read_to_string(path).map_err(|e| format!("{} 읽기 실패: {e}", path.display()))?;
-    let cfg = Json::parse(&text).map_err(|e| format!("{} 파싱 실패: {e}\n파일은 수정하지 않았습니다.", path.display()))?;
+    let text = fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let cfg = Json::parse(&text).map_err(|e| format!("failed to parse {}: {e}\nThe file was not modified.", path.display()))?;
     if !matches!(cfg, Json::Obj(_)) {
-        return Err(format!("{} 의 최상위가 객체가 아닙니다", path.display()));
+        return Err(format!("{} is not a JSON object", path.display()));
     }
     let _ = fs::copy(path, path.with_extension("json.claude-sticky-notify.bak"));
     Ok(cfg)
@@ -75,7 +75,7 @@ fn load_settings(path: &Path) -> Result<Json, String> {
 
 fn save_settings(path: &Path, cfg: &Json) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, cfg.pretty()).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("{} 저장 실패: {e}", path.display()))
+    fs::write(&tmp, cfg.pretty()).and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -96,8 +96,8 @@ fn copy_self(target: &Path) -> Result<(), String> {
         // Windows: 실행 중인 exe는 덮어쓸 수 없지만 이름 변경은 가능
         let old = target.with_extension("old");
         let _ = fs::remove_file(&old);
-        fs::rename(target, &old).map_err(|e| format!("{} 교체 실패: {e}", target.display()))?;
-        fs::copy(&me, target).map_err(|e| format!("{} 복사 실패: {e}", target.display()))?;
+        fs::rename(target, &old).map_err(|e| format!("failed to replace {}: {e}", target.display()))?;
+        fs::copy(&me, target).map_err(|e| format!("failed to copy to {}: {e}", target.display()))?;
     }
     #[cfg(unix)]
     {
@@ -110,7 +110,7 @@ fn copy_self(target: &Path) -> Result<(), String> {
 pub fn install(auto_dismiss: bool) -> Result<(), String> {
     let dir = claude_dir()?;
     let bin = dir.join("bin");
-    fs::create_dir_all(&bin).map_err(|e| format!("{} 생성 실패: {e}", bin.display()))?;
+    fs::create_dir_all(&bin).map_err(|e| format!("failed to create {}: {e}", bin.display()))?;
     let exe = bin.join(exe_name());
     copy_self(&exe)?;
 
@@ -127,20 +127,20 @@ pub fn install(auto_dismiss: bool) -> Result<(), String> {
         add.push(("UserPromptSubmit", group(hook_cmd(&exe, "dismiss"), None)));
         add.push(("PostToolUse", group(hook_cmd(&exe, "dismiss"), Some("AskUserQuestion"))));
     }
-    let hooks = cfg.entry("hooks", Json::Obj(Vec::new())).ok_or("settings.json 의 hooks 가 객체가 아닙니다")?;
+    let hooks = cfg.entry("hooks", Json::Obj(Vec::new())).ok_or("\"hooks\" in settings.json is not an object")?;
     for (ev, g) in add {
         match hooks.entry(ev, Json::Arr(Vec::new())) {
             Some(Json::Arr(a)) => a.push(g),
-            _ => return Err(format!("settings.json 의 hooks.{ev} 가 배열이 아닙니다")),
+            _ => return Err(format!("\"hooks.{ev}\" in settings.json is not an array")),
         }
     }
     save_settings(&settings, &cfg)?;
 
-    println!("✻ claude-sticky-notify 설치 완료");
-    println!("  실행 파일: {}", exe.display());
-    println!("  훅 등록:   {}", settings.display());
-    println!("  자동 닫기: {}", if auto_dismiss { "켜짐 (새 프롬프트 입력/질문 응답 시)" } else { "꺼짐 (클릭으로만 닫힘)" });
-    println!("  새로 시작한 Claude Code 세션부터 적용됩니다.");
+    println!("claude-sticky-notify installed");
+    println!("  binary:      {}", exe.display());
+    println!("  hooks added: {}", settings.display());
+    println!("  auto-close:  {}", if auto_dismiss { "on (when you send a prompt or answer a question)" } else { "off (click to close)" });
+    println!("  Takes effect in new Claude Code sessions.");
     Ok(())
 }
 
@@ -155,7 +155,7 @@ mod tests {
         strip(&mut cfg);
         let hooks = cfg.get("hooks").unwrap();
         assert!(hooks.get("UserPromptSubmit").is_none());
-        let Some(Json::Arr(stop)) = hooks.get("Stop") else { panic!("Stop 훅이 사라짐") };
+        let Some(Json::Arr(stop)) = hooks.get("Stop") else { panic!("Stop hook was removed") };
         assert_eq!(stop.len(), 1);
         assert!(!is_ours(&stop[0]));
         assert_eq!(cfg.get("model").and_then(Json::as_str), Some("opus"));
@@ -182,7 +182,7 @@ pub fn uninstall() -> Result<(), String> {
         let mut cfg = load_settings(&settings)?;
         strip(&mut cfg);
         save_settings(&settings, &cfg)?;
-        println!("✻ 훅 제거됨: {}", settings.display());
+        println!("claude-sticky-notify hooks removed: {}", settings.display());
     }
     crate::platform::dismiss();
     let exe = dir.join("bin").join(exe_name());
@@ -190,7 +190,7 @@ pub fn uninstall() -> Result<(), String> {
     if exe.exists() {
         std::thread::sleep(std::time::Duration::from_millis(300));
         match fs::remove_file(&exe) {
-            Ok(()) => println!("  삭제됨: {}", exe.display()),
+            Ok(()) => println!("  deleted: {}", exe.display()),
             // Windows에서 설치된 exe 자신으로 uninstall 하면 실행 중이라 바로 삭제할 수 없음
             // → 이 프로세스가 끝난 뒤 cmd가 지우도록 예약
             #[cfg(windows)]
@@ -201,12 +201,12 @@ pub fn uninstall() -> Result<(), String> {
                     .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
                     .spawn();
                 match spawned {
-                    Ok(_) => println!("  삭제됨: {}", exe.display()),
-                    Err(_) => println!("  실행 파일은 직접 삭제하세요: {}", exe.display()),
+                    Ok(_) => println!("  deleted: {}", exe.display()),
+                    Err(_) => println!("  please delete it manually: {}", exe.display()),
                 }
             }
             #[cfg(not(windows))]
-            Err(_) => println!("  실행 파일은 직접 삭제하세요: {}", exe.display()),
+            Err(_) => println!("  please delete it manually: {}", exe.display()),
         }
     }
     Ok(())
