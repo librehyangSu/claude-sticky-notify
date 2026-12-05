@@ -711,76 +711,14 @@ mod platform {
     }
 }
 
-// ─────────────────── macOS / Linux (임시 구현: OS 기본 알림 사용) ───────────────────
-// 추후 네이티브 오버레이(Cocoa NSPanel / X11·Wayland layer-shell)로 업그레이드 예정.
-#[cfg(not(windows))]
-mod platform {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+// ─────────────────────────── macOS / Linux ───────────────────────────
+#[cfg(unix)]
+mod unix;
 
-    fn spawn(mut c: Command) -> bool {
-        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().is_ok()
-    }
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod platform;
 
-    pub fn show(title: &str, sub: &str) {
-        #[cfg(target_os = "macos")]
-        {
-            let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-            // display alert는 사용자가 확인을 누를 때까지 남아 있음
-            let script = format!("display alert \"{}\" message \"{}\" as informational", esc(title), esc(sub));
-            let mut c = Command::new("osascript");
-            c.arg("-e").arg(script);
-            spawn(c);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            // critical 긴급도 알림은 대부분의 데스크톱에서 닫을 때까지 유지됨.
-            // notify-send는 알림을 보내고 바로 끝나므로 종료 코드를 확인: 알림 데몬이 없으면
-            // (WSLg, 일부 창 관리자) 실패하므로 zenity 대화상자로 대체.
-            let sent = Command::new("notify-send")
-                .args(["-u", "critical", "-a", "Claude Code", title, sub])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if !sent {
-                let mut z = Command::new("zenity");
-                z.args(["--info", "--title=Claude Code", &format!("--text={title}\n{sub}")]);
-                spawn(z);
-            }
-        }
-    }
-
-    pub fn dismiss() {}
-
-    pub fn attach_console() {}
-
-    /// Locale environment first (what Claude Code passes to hooks). On macOS, apps started
-    /// from Finder often have no LANG, so fall back to the system language list.
-    pub fn os_prefers_korean() -> bool {
-        for var in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
-            if let Some(v) = std::env::var_os(var).filter(|v| !v.is_empty()) {
-                let v = v.to_string_lossy();
-                // LANGUAGE is a list like "ko:en"; C/POSIX mean "no preference"
-                if !matches!(v.as_ref(), "C" | "POSIX") && !v.starts_with("C.") {
-                    return super::is_korean_locale(&v);
-                }
-            }
-        }
-        #[cfg(target_os = "macos")]
-        if let Ok(out) = Command::new("defaults").args(["read", "-g", "AppleLanguages"]).stderr(Stdio::null()).output() {
-            // "(\n    \"ko-KR\",\n    \"en-US\"\n)" -> first entry
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(first) = text.trim_start_matches(|c: char| c == '(' || c.is_whitespace()).split([',', '\n']).next() {
-                return super::is_korean_locale(first);
-            }
-        }
-        false
-    }
-
-    pub fn run_overlay(payload: &str) {
-        let (t, s) = payload.split_once('\n').unwrap_or((payload, ""));
-        show(t, s);
-    }
-}
+#[cfg(all(unix, not(target_os = "macos")))]
+#[path = "linux.rs"]
+mod platform;
