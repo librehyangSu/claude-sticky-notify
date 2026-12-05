@@ -17,3 +17,45 @@ jobs:
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+
+  # Runs the real banner on a macOS desktop: it must start, update in place, close on
+  # `dismiss`, and never keep the hook waiting. The screenshot is kept as an artifact.
+  macos-banner:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable && rustup component add clippy
+      - name: Lint the Intel build too
+        run: rustup target add x86_64-apple-darwin && cargo clippy --release --locked --target x86_64-apple-darwin -- -D warnings
+      - run: cargo build --release --locked
+      - name: Show, update and dismiss the banner
+        run: |
+          set -eu
+          bin=target/release/claude-sticky-notify
+          banners() { pgrep -f "claude-sticky-notify --show" | wc -l | tr -d ' '; }
+
+          start=$(date +%s)
+          out=$(echo '{"cwd":"/Users/me/my-app"}' | "$bin" done)   # would block if the banner held the pipe
+          [ $(( $(date +%s) - start )) -lt 3 ] || { echo "hook did not return at once"; exit 1; }
+          sleep 2
+          [ "$(banners)" = 1 ] || { echo "banner is not running"; exit 1; }
+
+          echo '{"cwd":"/Users/me/my-app"}' | "$bin" ask
+          sleep 1
+          [ "$(banners)" = 1 ] || { echo "expected the same single banner"; exit 1; }
+          mkdir -p shots
+          screencapture -x shots/ask.png || echo "screencapture failed"
+          ps -o rss=,command= -p "$(pgrep -f 'claude-sticky-notify --show')" | sed 's/^/rss KB: /'
+
+          "$bin" dismiss
+          sleep 1
+          [ "$(banners)" = 0 ] || { echo "dismiss did not close the banner"; exit 1; }
+          echo ok
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-banner
+          path: shots/
+          retention-days: 7
+          if-no-files-found: ignore
