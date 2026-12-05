@@ -1,4 +1,4 @@
-# v* 태그를 push하면 모든 플랫폼 바이너리를 빌드해 GitHub Release에 올립니다.
+# Pushing a v* tag builds every platform's binary and attaches it to a GitHub Release.
 #   git tag v0.1.0 && git push origin v0.1.0
 name: release
 
@@ -19,7 +19,7 @@ jobs:
           - { os: windows-latest, target: aarch64-pc-windows-msvc, asset: claude-sticky-notify-windows-arm64.exe }
           - { os: macos-latest, target: aarch64-apple-darwin, asset: claude-sticky-notify-macos-arm64 }
           - { os: macos-latest, target: x86_64-apple-darwin, asset: claude-sticky-notify-macos-x64 }
-          # 오래된 glibc에서도 실행되도록 22.04에서 빌드
+          # built on 22.04 so it runs on older glibc
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, asset: claude-sticky-notify-linux-x64 }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, asset: claude-sticky-notify-linux-arm64 }
     runs-on: ${{ matrix.os }}
@@ -54,5 +54,5 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
-          # v0.1.0-rc.1 처럼 '-'가 들어간 태그는 프리릴리스 → releases/latest(설치 스크립트 기본값)에서 제외
+          # tags with '-' (v0.1.0-rc.1) are prereleases, left out of releases/latest (the installers' default)
           prerelease: ${{ contains(github.ref_name, '-') }}

@@ -1,5 +1,5 @@
-//! 의존성 없는 최소 JSON 파서/직렬화기.
-//! settings.json을 수정할 때 사용자의 키 순서와 숫자 표기를 그대로 보존하기 위해 직접 구현.
+//! A minimal JSON parser and serializer with no dependencies, written to keep the user's
+//! key order and number formatting when editing settings.json.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
@@ -30,7 +30,7 @@ impl Json {
             _ => None,
         }
     }
-    /// 객체에서 키를 찾아 가변 참조를 돌려주고, 없으면 `default`로 새로 만든다.
+    /// A mutable reference to an object's key, inserting `default` when it is missing.
     pub fn entry(&mut self, key: &str, default: Json) -> Option<&mut Json> {
         let Json::Obj(m) = self else { return None };
         let i = match m.iter().position(|(k, _)| k == key) {
@@ -165,7 +165,7 @@ impl Parser<'_> {
         h.ok_or_else(|| format!("invalid \\u escape at byte {}", self.i))
     }
     fn string(&mut self) -> Result<String, String> {
-        self.i += 1; // 여는 따옴표
+        self.i += 1; // opening quote
         let mut buf: Vec<u8> = Vec::new();
         loop {
             let Some(&c) = self.s.get(self.i) else { return self.err("unterminated string") };

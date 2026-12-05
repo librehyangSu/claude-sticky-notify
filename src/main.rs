@@ -1,8 +1,8 @@
 //! claude-sticky-notify
 //!
 //! A Claude Code notification that stays on screen until you check it.
-//! Run from Claude Code hooks (Stop / Notification / PreToolUse), it shows a Claude-colored
-//! banner at the top center of the screen until it is clicked.
+//! Run from Claude Code hooks (Stop / Notification / PreToolUse), it shows a banner (top center
+//! unless dragged elsewhere) until it is clicked or the session gets a new prompt.
 //!
 //!   claude-sticky-notify install     copy itself to ~/.claude/bin and register the hooks
 //!   claude-sticky-notify uninstall   remove the hooks, settings and binary
@@ -59,14 +59,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first().map(String::as_str).unwrap_or("");
 
-    // 내부용: 분리된 자식 프로세스가 실제 창을 띄움
+    // internal: the detached child process that shows the window
     if first == "--show" {
         let payload = args.get(1).cloned().unwrap_or_default();
         platform::run_overlay(&payload);
         return;
     }
 
-    // 사람이 터미널에서 실행하는 명령
+    // commands run by hand in a terminal
     if matches!(first, "install" | "uninstall" | "config" | "-h" | "--help" | "help" | "-V" | "--version") {
         platform::attach_console();
         let result = match first {
@@ -194,7 +194,7 @@ mod tests {
     }
 }
 
-/// 훅이 stdin으로 넘기는 JSON을 읽음. 파이프가 닫히지 않아도 멈추지 않도록 시간 제한을 둠.
+/// Reads the JSON a hook passes on stdin, with a time limit in case the pipe never closes.
 fn read_stdin_json() -> Option<String> {
     if std::io::stdin().is_terminal() {
         return None;
@@ -216,7 +216,7 @@ fn project_name(cwd: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-// ───────────────────────────── Windows (Win32 직접 호출) ─────────────────────────────
+// ───────────────────────────── Windows (Win32 called directly) ─────────────────────────────
 #[cfg(windows)]
 mod platform {
     #![allow(non_snake_case, clippy::upper_case_acronyms)]
@@ -489,7 +489,7 @@ mod platform {
     }
     thread_local!(static ST: RefCell<State> = RefCell::new(State::default()));
 
-    // ── 훅에서 호출되는 진입점 ──
+    // ── entry points called by hooks ──
 
     pub fn show(item: Item) {
         let payload = Msg::Show(item).encode();
@@ -499,8 +499,8 @@ mod platform {
         spawn_detached(&payload);
     }
 
-    /// GUI 서브시스템 exe라 콘솔이 없으므로, 터미널에서 실행했을 때 출력이 보이도록 부모 콘솔에 연결.
-    /// (파이프/파일로 리디렉션된 경우에는 그대로 사용)
+    /// A GUI-subsystem exe has no console: attach to the parent's, so output shows when run from a
+    /// terminal (redirected pipes and files are used as they are).
     pub fn attach_console() {
         use std::os::windows::io::IntoRawHandle;
         const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
@@ -517,7 +517,7 @@ mod platform {
                 SetStdHandle(STD_OUTPUT_HANDLE, h);
                 SetStdHandle(STD_ERROR_HANDLE, h);
             }
-            println!(); // 셸 프롬프트 뒤에 이어 붙지 않도록
+            println!(); // so the shell prompt starts on a new line
         }
     }
 
@@ -536,7 +536,7 @@ mod platform {
         }
     }
 
-    /// 이미 떠 있는 오버레이가 있으면 메시지를 전달.
+    /// Sends the message to the banner that is already open, if any.
     fn forward(payload: &str) -> bool {
         let cls = class_name();
         unsafe {
@@ -558,8 +558,8 @@ mod platform {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
         let Ok(exe) = std::env::current_exe() else { return };
-        // 훅이 넘겨준 stdin/stdout/stderr 파이프가 자식에게 상속되면, 배너가 닫힐 때까지 파이프가
-        // 열려 있어 Claude Code(출력 EOF를 기다림)가 훅 종료를 기다리게 된다 → 상속 금지.
+        // Inherited, the hook's stdin/stdout/stderr pipes would stay open until the banner closes, and
+        // Claude Code (waiting for EOF) would wait for the hook: don't inherit them.
         const HANDLE_FLAG_INHERIT: u32 = 0x1;
         for id in [-10i32, -11, -12] {
             unsafe {
@@ -574,20 +574,20 @@ mod platform {
             c.arg("--show").arg(payload).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             c
         };
-        // 훅 프로세스가 Job 객체로 정리되어도 오버레이가 살아남도록 breakaway를 먼저 시도
+        // try breakaway first, so the banner survives when the hook's job object is cleaned up
         if mk().creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB).spawn().is_err() {
             let _ = mk().creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).spawn();
         }
     }
 
-    // ── 오버레이 창 ──
+    // ── banner window ──
 
     pub fn run_overlay(payload: &str) {
         unsafe {
             SetProcessDpiAwarenessContext(-4); // PER_MONITOR_AWARE_V2
-            ImmDisableIME(u32::MAX); // 입력기(IME/TSF) DLL 로드 방지 — 텍스트 입력이 없으므로 불필요
+            ImmDisableIME(u32::MAX); // don't load IME/TSF DLLs: there is no text input
             if forward(payload) {
-                return; // 동시에 두 훅이 실행된 경우
+                return; // two hooks ran at once
             }
             let Some(msg) = Msg::decode(payload) else { return };
             if !ST.with(|s| s.borrow_mut().items.apply(msg)) {
@@ -738,7 +738,7 @@ mod platform {
             let (x, y) = (x as i32, y as i32);
             SetWindowPos(hwnd, hwnd_topmost(), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             if round {
-                // Windows 10 등 DWM 둥근 모서리를 지원하지 않는 경우
+                // no DWM rounded corners (Windows 10)
                 let r = sc(16);
                 SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r), 1);
             }
@@ -802,7 +802,6 @@ mod platform {
         }
     }
 
-    /// After the items changed: close when none are left, otherwise lay out again.
     /// The pointer position of a mouse message, in screen coordinates.
     unsafe fn screen_point(hwnd: HWND, lp: isize) -> POINT {
         let mut p = POINT { x: (lp & 0xFFFF) as u16 as i16 as i32, y: ((lp >> 16) & 0xFFFF) as u16 as i16 as i32 };
@@ -831,7 +830,7 @@ mod platform {
         }
     }
 
-
+    /// After the items changed: close when none are left, otherwise lay out again.
     unsafe fn refresh(hwnd: HWND, any_left: bool) {
         unsafe {
             if any_left {
@@ -919,17 +918,17 @@ mod platform {
                     1
                 }
                 WM_TIMER if wp == TOPMOST_TIMER => {
-                    // 다른 topmost 창에 가려지지 않도록 주기적으로 맨 위를 재지정
+                    // re-assert topmost now and then, so other topmost windows do not cover it
                     SetWindowPos(hwnd, hwnd_topmost(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     0
                 }
                 WM_TIMER if wp == TRIM_TIMER => {
-                    // 첫 렌더링 후 초기화에만 쓰인 페이지를 반환 → 대기 중 메모리 최소화
+                    // after the first paint, hand back pages only used at startup to keep memory low
                     KillTimer(hwnd, TRIM_TIMER);
                     SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
                     0
                 }
-                WM_DPICHANGED => 0, // layout()에서 대상 모니터 DPI로 이미 계산함
+                WM_DPICHANGED => 0, // layout() already uses the target monitor's DPI
                 WM_DESTROY => {
                     PostQuitMessage(0);
                     0

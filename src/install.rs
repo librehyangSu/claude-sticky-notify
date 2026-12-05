@@ -1,5 +1,5 @@
-//! `install` / `uninstall`: 자기 자신을 ~/.claude/bin 에 복사하고 settings.json 에 훅을 등록/제거.
-//! OS와 상관없이 같은 명령으로 설치되도록 바이너리 안에 내장.
+//! `install` / `uninstall`: copies this binary to ~/.claude/bin and adds or removes its hooks in
+//! settings.json. Built into the binary so every OS installs the same way.
 
 use crate::json::Json;
 use std::fs;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 const MARKER: &str = "claude-sticky-notify";
 
 pub(crate) fn claude_dir() -> Result<PathBuf, String> {
-    // Claude Code와 동일하게 CLAUDE_CONFIG_DIR 을 우선 사용
+    // CLAUDE_CONFIG_DIR first, as Claude Code does
     if let Some(d) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(d));
     }
@@ -20,7 +20,7 @@ fn exe_name() -> &'static str {
     if cfg!(windows) { "claude-sticky-notify.exe" } else { "claude-sticky-notify" }
 }
 
-/// 훅 명령 문자열. Windows의 훅 기본 셸은 Git Bash이므로 슬래시 경로를 사용.
+/// The hook command. Hooks run in Git Bash on Windows, so the path uses forward slashes.
 fn hook_cmd(exe: &Path, arg: &str) -> String {
     let mut p = exe.to_string_lossy().into_owned();
     if cfg!(windows) {
@@ -46,7 +46,7 @@ fn is_ours(group: &Json) -> bool {
     }
 }
 
-/// settings.json 에서 이 프로그램의 훅만 제거 (다른 훅은 유지).
+/// Removes only this program's hooks from settings.json (other hooks stay).
 fn strip(cfg: &mut Json) {
     let Some(Json::Obj(events)) = cfg.get_mut("hooks") else { return };
     for (_, groups) in events.iter_mut() {
@@ -88,12 +88,12 @@ fn copy_self(target: &Path) -> Result<(), String> {
         return Ok(());
     }
     if target.exists() {
-        // 떠 있는 오버레이가 기존 exe를 잠그고 있을 수 있음
+        // a running banner may hold the old exe open
         crate::platform::dismiss(None);
         std::thread::sleep(std::time::Duration::from_millis(400));
     }
     if fs::copy(&me, target).is_err() {
-        // Windows: 실행 중인 exe는 덮어쓸 수 없지만 이름 변경은 가능
+        // Windows: a running exe can't be overwritten, but it can be renamed
         let old = target.with_extension("old");
         let _ = fs::remove_file(&old);
         fs::rename(target, &old).map_err(|e| format!("failed to replace {}: {e}", target.display()))?;
@@ -165,8 +165,8 @@ pub fn uninstall() -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(300));
         match fs::remove_file(&exe) {
             Ok(()) => println!("  deleted: {}", exe.display()),
-            // Windows에서 설치된 exe 자신으로 uninstall 하면 실행 중이라 바로 삭제할 수 없음
-            // → 이 프로세스가 끝난 뒤 cmd가 지우도록 예약
+            // On Windows the installed exe can't delete itself while it runs:
+            // have cmd delete it after this process exits
             #[cfg(windows)]
             Err(_) => {
                 use std::os::windows::process::CommandExt;
