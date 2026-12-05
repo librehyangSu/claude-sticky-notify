@@ -18,6 +18,25 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
 
+  # Builds with the oldest Rust that Cargo.toml's rust-version promises (and the README badge shows).
+  msrv:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test with the minimum supported Rust
+        shell: bash
+        run: |
+          set -eu
+          msrv=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)
+          [ -n "$msrv" ] || { echo "rust-version is missing from Cargo.toml"; exit 1; }
+          grep -q "Rust $msrv or newer" README.md && grep -q "Rust $msrv 이상" README.ko.md || { echo "the READMEs must say Rust $msrv"; exit 1; }
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" build --locked --all-targets
+          cargo "+$msrv" test --locked
+
   # Runs the real banner on a macOS desktop: it must start, keep one row per session, close
   # when the last session is answered or on `dismiss`, and never keep the hook waiting.
   macos-banner:

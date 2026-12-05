@@ -2,13 +2,15 @@
 name = "claude-sticky-notify"
 version = "0.2.0"
 edition = "2024"
+# Oldest Rust that builds this; CI checks it on every OS (msrv job).
+rust-version = "1.88"
 description = "A tiny always-on-top banner that stays until you come back to Claude Code"
 license = "MIT"
 repository = "https://github.com/librehyangSu/claude-sticky-notify"
 readme = "README.md"
 keywords = ["claude-code", "notification", "sticky", "overlay", "hooks"]
 
-# No dependencies: Win32 and AppKit are called directly through FFI.
+# No dependencies: Win32, AppKit and X11/cairo/pango are called directly through FFI.
 [dependencies]
 
 [profile.release]
