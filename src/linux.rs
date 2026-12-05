@@ -43,7 +43,13 @@ pub fn run_overlay(payload: &str) {
         return;
     };
     let Some(listener) = unix::bind() else {
-        unix::send(&msg); // another hook started a banner at the same moment
+        // another hook started a banner at the same moment; without a usable socket at all,
+        // fall back to a desktop notification rather than show nothing
+        if !unix::send(&msg)
+            && let Msg::Show(item) = msg
+        {
+            notify(&item);
+        }
         return;
     };
     if banner.items.apply(msg) {

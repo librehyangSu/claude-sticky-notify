@@ -77,5 +77,8 @@ in the `linux-banner` job, with and without a compositor, and checks the row cou
 - Test GNOME and KDE, on X11 and Wayland (the banner uses XWayland there).
 - With a compositor the corners are transparent; without one the window is shaped.
 - HiDPI: the size follows `Xft.dpi`.
+- Without `XDG_RUNTIME_DIR` the banner socket goes in a private `/tmp/claude-sticky-notify-<uid>`
+  folder (mode 700). If that folder is not private (`chmod 777` it to try), hooks fall back
+  to desktop notifications instead of using it.
 - No X server, or no libX11 / cairo / pango: falls back to `notify-send -u critical`, then
   `zenity`. WSLg does not show the banner window, so it is not a useful test target.
