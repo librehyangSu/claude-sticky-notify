@@ -66,7 +66,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 
 - Not a background app: it runs only while a banner is shown, using about 100 KB of memory on Windows.
 - To close banners only by clicking, run `~/.claude/bin/claude-sticky-notify install --no-auto-dismiss`.
-- macOS and Linux currently use the OS's built-in dialog and notifications instead.
+- Windows and macOS draw the banner natively. Linux currently uses desktop notifications instead.
 - To install a specific version, set `CLAUDE_STICKY_NOTIFY_VERSION` to a tag (e.g. `v0.1.0`) before the install command.
 
 ## Development

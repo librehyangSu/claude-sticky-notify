@@ -24,9 +24,10 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - [ ] `echo '{"cwd":"/x/my-app"}' | $BIN done` shows "Task complete · my-app"
 - [ ] `echo '{"cwd":"/x/my-app"}' | $BIN ask` shows "Waiting for your response"
 - [ ] The command returns at once (`time` well under 1 s): Claude Code waits for hooks
-- [ ] The banner stays until clicked; `$BIN dismiss` closes it (Windows)
-- [ ] A second `done` while a banner is up updates it instead of opening another (Windows)
+- [ ] The banner stays until clicked; `$BIN dismiss` closes it (Windows, macOS)
+- [ ] A second `done` while a banner is up updates it instead of opening another (Windows, macOS)
 - [ ] The banner never takes keyboard focus away from the app you are typing in
+- [ ] It appears on the screen you are using (Windows: the active window's; macOS: the mouse pointer's)
 
 ## 3. Language
 
@@ -50,13 +51,13 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 
 ## Platform notes
 
-**macOS** (currently a stand-in: `osascript` `display alert`)
+**macOS** (native AppKit banner; CI also runs it in the `macos-banner` job and keeps a screenshot)
 
 - Check both Apple Silicon and Intel builds if you can.
 - `curl` downloads are not quarantined, so Gatekeeper should not block the installer's binary.
   A binary downloaded with a browser is: `xattr -d com.apple.quarantine <file>`.
-- Known limits: one alert per notification (no single banner that updates), `dismiss` does nothing,
-  and the alert may open behind the active window.
+- The banner shows on every Space and over full-screen apps; no Dock icon appears.
+- Light and dark mode, Retina and non-Retina screens, and a second monitor.
 
 **Linux** (currently a stand-in: `notify-send -u critical`, falling back to `zenity --info`)
 
