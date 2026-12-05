@@ -67,7 +67,7 @@ claude-sticky-notify install
 ```
 
 - `language`: 배너 언어. `auto`는 OS 표시 언어(macOS·Linux는 `LANG` 등)를 따릅니다.
-- `theme`: 배너 색. `clay`는 Claude의 색이고, `light`·`dark`는 ✻ 표시만 clay인 무채색입니다. `auto`는 OS의 라이트/다크 모드를 따릅니다(Linux는 GNOME의 `color-scheme` 또는 `GTK_THEME`). 모든 테마의 글자는 WCAG AA 대비를 지킵니다.
+- `theme`: 배너 색. `clay`는 Claude의 색이고, `light`·`dark`는 ✻ 표시만 clay인 무채색입니다. `auto`는 OS의 라이트/다크 모드를 따릅니다(Linux는 GNOME의 `color-scheme` 또는 `GTK_THEME`). `light`·`dark`는 글자 대비가 WCAG AA 기준(4.5:1 이상)을 지킵니다.
 - `opacity`: 배너 불투명도. Linux에서는 컴포지팅 창 관리자가 있어야 하며, 없으면 불투명하게 그려집니다.
 - `position`: 배너가 뜨는 자리. 배너를 끌어서 옮기면 저장되고, `auto`는 마우스 포인터가 있는 화면의 위 가운데입니다.
 - 설정은 `~/.claude/claude-sticky-notify.json`에 저장되며, 바로 다음 배너부터 적용됩니다.

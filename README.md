@@ -67,7 +67,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 ```
 
 - `language`: banner language. `auto` follows the OS display language (`LANG` and friends on macOS and Linux).
-- `theme`: banner colors. `clay` is Claude's color; `light` and `dark` are neutral with only the ✻ mark in clay; `auto` follows the OS light/dark mode (on Linux, GNOME's `color-scheme` or `GTK_THEME`). Every theme keeps text at WCAG AA contrast.
+- `theme`: banner colors. `clay` is Claude's color; `light` and `dark` are neutral with only the ✻ mark in clay; `auto` follows the OS light/dark mode (on Linux, GNOME's `color-scheme` or `GTK_THEME`). `light` and `dark` keep text at WCAG AA contrast (4.5:1 or more).
 - `opacity`: how see-through the banner is. On Linux it needs a compositing window manager; without one the banner stays opaque.
 - `position`: where the banner opens. Dragging the banner sets it; `auto` is the top center of the screen with the mouse pointer.
 - Settings live in `~/.claude/claude-sticky-notify.json` and apply from the next banner.

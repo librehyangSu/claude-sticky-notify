@@ -1,4 +1,4 @@
-//! Banner colors. `clay` (the default) is Claude's brand color with white text; `light` and
+//! Banner colors. `clay` (the default) is Claude's color with white text; `light` and
 //! `dark` are neutral, with only the ✻ mark in clay; `auto` picks light or dark like the OS.
 //! The colors come from the Claude desktop app's own palette.
 
@@ -26,13 +26,14 @@ pub struct Palette {
     pub icon: Rgb,
 }
 
-/// Claude's brand fill (its send button): white text reads at 4.5:1 on it.
+/// Claude's clay. Brighter than WCAG AA allows for white text (3.1:1), kept for its look;
+/// `light` and `dark` are the high-contrast choices.
 pub const CLAY: Palette = Palette {
-    bg: Rgb(0xBA, 0x5B, 0x3C),
-    border: Rgb(0xBA, 0x5B, 0x3C),
-    line: Rgb(0xC8, 0x7C, 0x63),
+    bg: Rgb(0xD9, 0x77, 0x57),
+    border: Rgb(0xD9, 0x77, 0x57),
+    line: Rgb(0xE6, 0x95, 0x7B),
     fg: Rgb(0xFF, 0xFF, 0xFF),
-    fg_dim: Rgb(0xFF, 0xFF, 0xFF),
+    fg_dim: Rgb(0xFB, 0xE1, 0xD6),
     icon: Rgb(0xFF, 0xFF, 0xFF),
 };
 
@@ -82,10 +83,10 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    /// WCAG AA: 4.5:1 for text, 3:1 for the mark.
+    /// WCAG AA: 4.5:1 for text, 3:1 for the mark (clay is the exception, by choice).
     #[test]
-    fn every_theme_meets_aa() {
-        for (name, p) in [("clay", &CLAY), ("light", &LIGHT), ("dark", &DARK)] {
+    fn light_and_dark_meet_aa() {
+        for (name, p) in [("light", &LIGHT), ("dark", &DARK)] {
             assert!(contrast(p.fg, p.bg) >= 4.5, "{name} title");
             assert!(contrast(p.fg_dim, p.bg) >= 4.5, "{name} hint");
             assert!(contrast(p.icon, p.bg) >= 3.0, "{name} icon");
