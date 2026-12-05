@@ -89,7 +89,7 @@ fn copy_self(target: &Path) -> Result<(), String> {
     }
     if target.exists() {
         // 떠 있는 오버레이가 기존 exe를 잠그고 있을 수 있음
-        crate::platform::dismiss();
+        crate::platform::dismiss(None);
         std::thread::sleep(std::time::Duration::from_millis(400));
     }
     if fs::copy(&me, target).is_err() {
@@ -158,7 +158,7 @@ pub fn uninstall() -> Result<(), String> {
         crate::config::remove(&config)?;
         println!("  deleted: {}", config.display());
     }
-    crate::platform::dismiss();
+    crate::platform::dismiss(None);
     let exe = dir.join("bin").join(exe_name());
     let _ = fs::remove_file(exe.with_extension("old"));
     if exe.exists() {

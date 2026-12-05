@@ -5,33 +5,38 @@
 //! every Space and shows over full-screen apps, so it never takes focus. The process runs as
 //! an accessory app (no Dock icon). Later hooks reach it through the socket in `unix.rs`.
 
-use crate::unix::{self, Msg};
+use crate::items::{Item, Items, Msg};
+use crate::unix;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void};
 
 pub use crate::unix::{attach_console, os_prefers_korean};
 
-pub fn show(title: &str, sub: &str) {
-    let payload = format!("{title}\n{sub}");
-    if !unix::send(&Msg::Show(payload.clone())) {
-        unix::spawn_detached(&payload);
+pub fn show(item: Item) {
+    let msg = Msg::Show(item);
+    if !unix::send(&msg) {
+        unix::spawn_detached(&msg.encode());
     }
 }
 
-pub fn dismiss() {
-    unix::send(&Msg::Dismiss);
+/// `Some(id)` removes that session's item; `None` closes the banner.
+pub fn dismiss(id: Option<String>) {
+    unix::send(&Msg::Dismiss(id));
 }
 
 pub fn run_overlay(payload: &str) {
-    let msg = || Msg::Show(payload.to_string());
-    if unix::send(&msg()) {
-        return; // a banner is already up and now shows this text
+    let Some(msg) = Msg::decode(payload) else { return };
+    if unix::send(&msg) {
+        return; // a banner is already up and now has this item
     }
     if !unix::listen(on_message) {
-        unix::send(&msg()); // another hook started a banner at the same moment
+        unix::send(&msg); // another hook started a banner at the same moment
         return;
     }
-    unsafe { run(payload) }
+    let mut items = Items::default();
+    if items.apply(msg) {
+        unsafe { run(items) }
+    }
 }
 
 /// Called on the socket thread: hand the message to the main (UI) thread.
@@ -42,9 +47,16 @@ fn on_message(msg: Msg) {
 
 extern "C" fn handle_message(ctx: *mut c_void) {
     let msg = unsafe { Box::from_raw(ctx.cast::<Msg>()) };
-    match *msg {
-        Msg::Show(p) => unsafe { update(&p) },
-        Msg::Dismiss => quit(),
+    let left = UI.with(|u| u.borrow_mut().as_mut().is_some_and(|ui| ui.items.apply(*msg)));
+    refresh(left);
+}
+
+/// After the items changed: quit when none are left, otherwise lay out again.
+fn refresh(any_left: bool) {
+    if any_left {
+        unsafe { relayout() }
+    } else {
+        quit()
     }
 }
 
@@ -176,7 +188,8 @@ unsafe fn text_size(s: Id, attrs: Id) -> CGSize {
 // ── Banner ──
 
 // Layout in points (same proportions as the Windows banner).
-const HEIGHT: f64 = 42.0;
+const ROW_HEIGHT: f64 = 42.0;
+const FOOTER_HEIGHT: f64 = 24.0;
 const PAD_LEFT: f64 = 18.0;
 const GAP_ICON: f64 = 8.0;
 const GAP_SUB: f64 = 14.0;
@@ -185,25 +198,36 @@ const TOP_MARGIN: f64 = 10.0;
 const RADIUS: f64 = 10.0;
 const ICON: &str = "\u{273B}"; // ✻
 
+/// One visible row: a session's notification.
+struct Row {
+    title: Id,
+    sub: Id,
+    s_title: CGSize,
+    s_sub: CGSize,
+}
+
 struct Ui {
     panel: Id,
     view: Id,
     bg: Id,
+    line: Id,
     a_icon: Id,
     a_title: Id,
     a_sub: Id,
     icon: Id,
-    title: Id,
-    sub: Id,
     s_icon: CGSize,
-    s_title: CGSize,
-    s_sub: CGSize,
+    items: Items,
+    rows: Vec<Row>,
+    /// "+N" when more items than rows (null otherwise)
+    more: Id,
+    s_more: CGSize,
     width: f64,
+    height: f64,
 }
 
 thread_local!(static UI: RefCell<Option<Ui>> = const { RefCell::new(None) });
 
-unsafe fn run(payload: &str) {
+unsafe fn run(items: Items) {
     unsafe {
         let pool = objc_autoreleasePoolPush();
         let app: Id = msg![Id; class("NSApplication\0"), "sharedApplication"];
@@ -217,7 +241,7 @@ unsafe fn run(payload: &str) {
         let white = srgb(0xFF, 0xFF, 0xFF);
         let dim = srgb(0xFB, 0xE1, 0xD6);
 
-        let rect = CGRect { origin: CGPoint::default(), size: CGSize { width: 300.0, height: HEIGHT } };
+        let rect = CGRect { origin: CGPoint::default(), size: CGSize { width: 300.0, height: ROW_HEIGHT } };
         const BORDERLESS: usize = 0;
         const NONACTIVATING_PANEL: usize = 1 << 7;
         const BACKING_BUFFERED: usize = 2;
@@ -242,23 +266,27 @@ unsafe fn run(payload: &str) {
         let view: Id = msg![Id; view, "initWithFrame:", rect => CGRect];
         msg![(); panel, "setContentView:", view => Id];
 
+        let icon = nsstring(ICON);
+        let a_icon = attrs(f_icon, white);
         let ui = Ui {
             panel,
             view,
             bg: srgb(0xD9, 0x77, 0x57),
-            a_icon: attrs(f_icon, white),
+            line: srgb(0xE6, 0x95, 0x7B),
+            a_icon,
             a_title: attrs(f_title, white),
             a_sub: attrs(f_sub, dim),
-            icon: nsstring(ICON),
-            title: std::ptr::null_mut(),
-            sub: std::ptr::null_mut(),
-            s_icon: CGSize::default(),
-            s_title: CGSize::default(),
-            s_sub: CGSize::default(),
+            icon,
+            s_icon: text_size(icon, a_icon),
+            items,
+            rows: Vec::new(),
+            more: std::ptr::null_mut(),
+            s_more: CGSize::default(),
             width: 0.0,
+            height: 0.0,
         };
         UI.with(|u| *u.borrow_mut() = Some(ui));
-        update(payload);
+        relayout();
         msg![(); panel, "orderFrontRegardless"];
         objc_autoreleasePoolPop(pool);
 
@@ -266,34 +294,48 @@ unsafe fn run(payload: &str) {
     }
 }
 
-/// Sets the text, resizes, and moves the banner to the top center of the screen with the
-/// mouse pointer (where the user is looking).
-unsafe fn update(payload: &str) {
+/// Rebuilds the rows from the items (newest first), resizes, and moves the banner to the top
+/// center of the screen with the mouse pointer (where the user is looking).
+unsafe fn relayout() {
     unsafe {
         let pool = objc_autoreleasePoolPush();
-        let (panel, view, width) = UI.with(|u| {
+        let (panel, view, width, height) = UI.with(|u| {
             let mut u = u.borrow_mut();
             let ui = u.as_mut().expect("banner not initialized");
-            let (t, s) = payload.split_once('\n').unwrap_or((payload, ""));
-            release(ui.title);
-            release(ui.sub);
-            ui.title = nsstring(t);
-            ui.sub = nsstring(s);
-            ui.s_icon = text_size(ui.icon, ui.a_icon);
-            ui.s_title = text_size(ui.title, ui.a_title);
-            ui.s_sub = if s.is_empty() { CGSize::default() } else { text_size(ui.sub, ui.a_sub) };
-            let sub = if s.is_empty() { 0.0 } else { GAP_SUB + ui.s_sub.width };
-            ui.width = (PAD_LEFT + ui.s_icon.width + GAP_ICON + ui.s_title.width + sub + PAD_RIGHT).ceil();
-            (ui.panel, ui.view, ui.width)
+            for row in ui.rows.drain(..) {
+                release(row.title);
+                release(row.sub);
+            }
+            release(ui.more);
+            let mut width: f64 = 0.0;
+            for item in ui.items.visible() {
+                let title = nsstring(&item.title);
+                let sub = nsstring(&item.sub);
+                let s_title = text_size(title, ui.a_title);
+                let s_sub = if item.sub.is_empty() { CGSize::default() } else { text_size(sub, ui.a_sub) };
+                let sub_w = if item.sub.is_empty() { 0.0 } else { GAP_SUB + s_sub.width };
+                width = width.max(PAD_LEFT + ui.s_icon.width + GAP_ICON + s_title.width + sub_w + PAD_RIGHT);
+                ui.rows.push(Row { title, sub, s_title, s_sub });
+            }
+            match ui.items.more_label() {
+                Some(label) => {
+                    ui.more = nsstring(&label);
+                    ui.s_more = text_size(ui.more, ui.a_sub);
+                }
+                None => ui.more = std::ptr::null_mut(),
+            }
+            ui.width = width.ceil();
+            ui.height = ROW_HEIGHT * ui.rows.len() as f64 + if ui.more.is_null() { 0.0 } else { FOOTER_HEIGHT };
+            (ui.panel, ui.view, ui.width, ui.height)
         });
 
         let area = msg_rect(screen_with_mouse(), "visibleFrame\0");
         let frame = CGRect {
             origin: CGPoint {
                 x: (area.origin.x + (area.size.width - width) / 2.0).round(),
-                y: (area.origin.y + area.size.height - HEIGHT - TOP_MARGIN).round(),
+                y: (area.origin.y + area.size.height - height - TOP_MARGIN).round(),
             },
-            size: CGSize { width, height: HEIGHT },
+            size: CGSize { width, height },
         };
         msg![(); panel, "setFrame:display:", frame => CGRect, true => bool];
         msg![(); view, "setNeedsDisplay:", true => bool];
@@ -319,14 +361,14 @@ unsafe fn screen_with_mouse() -> Id {
     }
 }
 
-/// An NSView subclass that draws the banner and closes it on click.
+/// An NSView subclass that draws the banner and handles clicks.
 unsafe fn register_view_class() -> Id {
     unsafe {
         let cls = objc_allocateClassPair(class("NSView\0"), c"ClaudeStickyNotifyView".as_ptr(), 0);
         let rect_types = c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}";
         class_addMethod(cls, sel("drawRect:\0"), draw_rect as *const c_void, rect_types.as_ptr());
         class_addMethod(cls, sel("mouseDown:\0"), mouse_down as *const c_void, c"v@:@".as_ptr());
-        class_addMethod(cls, sel("rightMouseDown:\0"), mouse_down as *const c_void, c"v@:@".as_ptr());
+        class_addMethod(cls, sel("rightMouseDown:\0"), right_mouse_down as *const c_void, c"v@:@".as_ptr());
         // let the first click act even though our app is never active
         class_addMethod(cls, sel("acceptsFirstMouse:\0"), accepts_first_mouse as *const c_void, c"B@:@".as_ptr());
         objc_registerClassPair(cls);
@@ -334,7 +376,21 @@ unsafe fn register_view_class() -> Id {
     }
 }
 
-extern "C" fn mouse_down(_this: Id, _cmd: Sel, _event: Id) {
+/// A click removes that row's item (the "+N" line does nothing).
+extern "C" fn mouse_down(_this: Id, _cmd: Sel, event: Id) {
+    // window coordinates start at the bottom left; rows are counted from the top
+    let p: CGPoint = unsafe { msg![CGPoint; event, "locationInWindow"] };
+    let left = UI.with(|u| {
+        let mut u = u.borrow_mut();
+        let Some(ui) = u.as_mut() else { return false };
+        let row = ((ui.height - p.y) / ROW_HEIGHT).floor().max(0.0) as usize;
+        ui.items.remove_row(row)
+    });
+    refresh(left);
+}
+
+/// Right-click clears everything.
+extern "C" fn right_mouse_down(_this: Id, _cmd: Sel, _event: Id) {
     quit();
 }
 
@@ -347,23 +403,38 @@ extern "C" fn draw_rect(_this: Id, _cmd: Sel, _dirty: CGRect) {
         let u = u.borrow();
         let Some(ui) = u.as_ref() else { return };
         unsafe {
-            let bounds = CGRect { origin: CGPoint::default(), size: CGSize { width: ui.width, height: HEIGHT } };
+            let bounds = CGRect { origin: CGPoint::default(), size: CGSize { width: ui.width, height: ui.height } };
             msg![(); ui.bg, "set"];
             let path: Id = msg![Id; class("NSBezierPath\0"), "bezierPathWithRoundedRect:xRadius:yRadius:",
                 bounds => CGRect, RADIUS => f64, RADIUS => f64];
             msg![(); path, "fill"];
 
-            let draw = |s: Id, attrs: Id, size: CGSize, x: f64| {
-                let p = CGPoint { x, y: ((HEIGHT - size.height) / 2.0).round() };
+            // (x, bottom of the band, band height)
+            let draw = |s: Id, attrs: Id, size: CGSize, x: f64, y0: f64, band: f64| {
+                let p = CGPoint { x, y: (y0 + (band - size.height) / 2.0).round() };
                 msg![(); s, "drawAtPoint:withAttributes:", p => CGPoint, attrs => Id];
             };
-            let mut x = PAD_LEFT;
-            draw(ui.icon, ui.a_icon, ui.s_icon, x);
-            x += ui.s_icon.width + GAP_ICON;
-            draw(ui.title, ui.a_title, ui.s_title, x);
-            x += ui.s_title.width + GAP_SUB;
-            if ui.s_sub.width > 0.0 {
-                draw(ui.sub, ui.a_sub, ui.s_sub, x);
+            let divider = |y: f64| {
+                msg![(); ui.line, "set"];
+                let r = CGRect { origin: CGPoint { x: 14.0, y }, size: CGSize { width: ui.width - 28.0, height: 1.0 } };
+                msg![(); class("NSBezierPath\0"), "fillRect:", r => CGRect];
+            };
+            let text_x = PAD_LEFT + ui.s_icon.width + GAP_ICON;
+            for (i, row) in ui.rows.iter().enumerate() {
+                let top = ui.height - ROW_HEIGHT * i as f64;
+                let y0 = top - ROW_HEIGHT;
+                if i > 0 {
+                    divider(top - 1.0);
+                }
+                draw(ui.icon, ui.a_icon, ui.s_icon, PAD_LEFT, y0, ROW_HEIGHT);
+                draw(row.title, ui.a_title, row.s_title, text_x, y0, ROW_HEIGHT);
+                if row.s_sub.width > 0.0 {
+                    draw(row.sub, ui.a_sub, row.s_sub, text_x + row.s_title.width + GAP_SUB, y0, ROW_HEIGHT);
+                }
+            }
+            if !ui.more.is_null() {
+                divider(FOOTER_HEIGHT - 1.0);
+                draw(ui.more, ui.a_sub, ui.s_more, text_x, 0.0, FOOTER_HEIGHT);
             }
         }
     });

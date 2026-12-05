@@ -11,12 +11,14 @@
 //!   claude-sticky-notify dismiss     close the banner
 //!
 //! Not resident: the hook process exits right away and a detached child process shows the
-//! window, exiting when it is closed. If a banner is already up, only its text is updated.
+//! window, exiting when it is closed. If a banner is already up, the notification is added to
+//! it: one row per Claude Code session, so one session finishing never hides another.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod config;
 mod install;
+mod items;
 mod json;
 
 use std::io::{IsTerminal, Read};
@@ -100,25 +102,26 @@ fn main() {
         }
     }
 
+    // Hooks pass JSON on stdin; each Claude Code session gets its own item in the banner.
+    let hook = read_stdin_json().and_then(|s| json::Json::parse(&s).ok());
+    let field = |k: &str| hook.as_ref().and_then(|j| j.get(k)).and_then(json::Json::as_str).filter(|s| !s.is_empty());
+    let cwd = field("cwd");
+    let id = field("session_id").or(cwd).unwrap_or_default().to_string();
+
     if mode == "dismiss" {
-        platform::dismiss();
+        // from a hook: only that session's item; by hand: everything
+        platform::dismiss(hook.is_some().then_some(id));
         return;
     }
 
     let t = texts();
     let title = custom.unwrap_or_else(|| (if mode == "ask" { t.ask } else { t.done }).to_string());
-    let project = if with_project {
-        read_stdin_json()
-            .and_then(|s| json::Json::parse(&s).ok())
-            .and_then(|j| j.get("cwd").and_then(json::Json::as_str).and_then(project_name))
-    } else {
-        None
-    };
+    let project = if with_project { cwd.and_then(project_name) } else { None };
     let sub = match project {
         Some(p) => format!("{p} · {}", t.hint),
         None => t.hint.to_string(),
     };
-    platform::show(&title, &sub);
+    platform::show(items::Item { id, title, sub });
 }
 
 fn print_help() {
@@ -132,7 +135,8 @@ Usage:
   claude-sticky-notify config set <key> <value>      change a setting, e.g. config set language en
   claude-sticky-notify config get|reset [key]        read a setting / restore defaults
   claude-sticky-notify config path                   print the settings file path
-  claude-sticky-notify done | ask | dismiss          show / close the banner (used by hooks)
+  claude-sticky-notify done | ask | dismiss          show / close the banner (used by hooks;
+                                                     with hook JSON on stdin, one item per session)
       --text \"...\"      show this text instead of the default
       --no-project      do not show the project name"
     );
@@ -359,6 +363,7 @@ mod platform {
     const BG: u32 = rgb(0xD9, 0x77, 0x57);
     const FG: u32 = rgb(0xFF, 0xFF, 0xFF);
     const FG_DIM: u32 = rgb(0xFB, 0xE1, 0xD6);
+    const LINE: u32 = rgb(0xE6, 0x95, 0x7B); // divider between rows
 
     const fn rgb(r: u32, g: u32, b: u32) -> u32 {
         r | (g << 8) | (b << 16)
@@ -373,25 +378,37 @@ mod platform {
         wide("ClaudeStickyNotify")
     }
 
-    #[derive(Default)]
-    struct State {
+    use crate::items::{Item, Msg};
+
+    /// One visible row: a session's notification, measured for the current fonts.
+    struct Row {
         title: Vec<u16>,
         sub: Vec<u16>,
+        w_title: i32,
+    }
+
+    #[derive(Default)]
+    struct State {
+        items: crate::items::Items,
+        rows: Vec<Row>,
+        /// "+N" when more items than rows
+        more: Vec<u16>,
         dpi: u32,
         f_icon: HANDLE,
         f_title: HANDLE,
         f_sub: HANDLE,
         bg: HANDLE,
+        line: HANDLE,
         w_icon: i32,
-        w_title: i32,
+        row_h: i32,
         dwm_round: bool,
         /// Which faces the current fonts use (Korean text gets Malgun Gothic).
         faces: Option<(bool, bool)>,
     }
 
     /// Hangul (or other CJK) text looks best in Malgun Gothic; Latin text in Segoe UI.
-    fn wants_cjk_font(s: &[u16]) -> bool {
-        s.iter().any(|&c| (0x1100..=0x11FF).contains(&c) || (0x2E80..=0xD7FF).contains(&c) || (0xF900..=0xFAFF).contains(&c) || (0xFF00..=0xFFEF).contains(&c))
+    fn wants_cjk_font(s: &str) -> bool {
+        s.chars().any(|c| matches!(c as u32, 0x1100..=0x11FF | 0x2E80..=0xD7FF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF))
     }
 
     /// Korean Windows display language (primary language id 0x12).
@@ -400,16 +417,10 @@ mod platform {
     }
     thread_local!(static ST: RefCell<State> = RefCell::new(State::default()));
 
-    fn set_payload(st: &mut State, payload: &str) {
-        let (t, s) = payload.split_once('\n').unwrap_or((payload, ""));
-        st.title = t.encode_utf16().collect();
-        st.sub = s.encode_utf16().collect();
-    }
-
     // ── 훅에서 호출되는 진입점 ──
 
-    pub fn show(title: &str, sub: &str) {
-        let payload = format!("{title}\n{sub}");
+    pub fn show(item: Item) {
+        let payload = Msg::Show(item).encode();
         if forward(&payload) {
             return;
         }
@@ -438,7 +449,12 @@ mod platform {
         }
     }
 
-    pub fn dismiss() {
+    /// `Some(id)` removes that session's item; `None` closes the banner.
+    pub fn dismiss(id: Option<String>) {
+        if let Some(id) = id {
+            forward(&Msg::Dismiss(Some(id)).encode());
+            return;
+        }
         let cls = class_name();
         unsafe {
             let h = FindWindowW(cls.as_ptr(), null());
@@ -448,7 +464,7 @@ mod platform {
         }
     }
 
-    /// 이미 떠 있는 오버레이가 있으면 문구만 갱신.
+    /// 이미 떠 있는 오버레이가 있으면 메시지를 전달.
     fn forward(payload: &str) -> bool {
         let cls = class_name();
         unsafe {
@@ -501,7 +517,10 @@ mod platform {
             if forward(payload) {
                 return; // 동시에 두 훅이 실행된 경우
             }
-            ST.with(|s| set_payload(&mut s.borrow_mut(), payload));
+            let Some(msg) = Msg::decode(payload) else { return };
+            if !ST.with(|s| s.borrow_mut().items.apply(msg)) {
+                return;
+            }
 
             let inst = GetModuleHandleW(null());
             let cls = class_name();
@@ -546,6 +565,7 @@ mod platform {
                 let mut s = s.borrow_mut();
                 s.dwm_round = ok;
                 s.bg = CreateSolidBrush(BG);
+                s.line = CreateSolidBrush(LINE);
             });
             layout(hwnd);
             SetTimer(hwnd, TOPMOST_TIMER, 3000, null());
@@ -576,6 +596,7 @@ mod platform {
     const ICON: &str = "\u{273B}"; // ✻
 
     /// 포그라운드 창이 있는 모니터의 상단 중앙에 배치하고 크기를 다시 계산.
+    /// 세션마다 한 줄씩, 최신 항목이 맨 위.
     unsafe fn layout(hwnd: HWND) {
         unsafe {
             let fg = GetForegroundWindow();
@@ -590,7 +611,9 @@ mod platform {
 
             let (w, h, round) = ST.with(|s| {
                 let mut s = s.borrow_mut();
-                let faces = (wants_cjk_font(&s.title), wants_cjk_font(&s.sub));
+                let visible = s.items.visible().to_vec();
+                let more = s.items.more_label();
+                let faces = (visible.iter().any(|i| wants_cjk_font(&i.title)), visible.iter().any(|i| wants_cjk_font(&i.sub)));
                 if s.dpi != dx || s.faces != Some(faces) {
                     for f in [s.f_icon, s.f_title, s.f_sub] {
                         if !f.is_null() {
@@ -607,12 +630,23 @@ mod platform {
                 let dc = GetDC(hwnd);
                 let icon: Vec<u16> = ICON.encode_utf16().collect();
                 s.w_icon = text_width(dc, s.f_icon, &icon);
-                s.w_title = text_width(dc, s.f_title, &s.title);
-                let w_sub = if s.sub.is_empty() { 0 } else { text_width(dc, s.f_sub, &s.sub) };
+                let mut w = 0;
+                let mut rows = Vec::with_capacity(visible.len());
+                for item in &visible {
+                    let title: Vec<u16> = item.title.encode_utf16().collect();
+                    let sub: Vec<u16> = item.sub.encode_utf16().collect();
+                    let w_title = text_width(dc, s.f_title, &title);
+                    let w_sub = if sub.is_empty() { 0 } else { text_width(dc, s.f_sub, &sub) };
+                    let gap_sub = if w_sub > 0 { sc(14) } else { 0 };
+                    w = w.max(sc(18) + s.w_icon + sc(8) + w_title + gap_sub + w_sub + sc(20));
+                    rows.push(Row { title, sub, w_title });
+                }
                 ReleaseDC(hwnd, dc);
-                let gap_sub = if w_sub > 0 { sc(14) } else { 0 };
-                let w = sc(18) + s.w_icon + sc(8) + s.w_title + gap_sub + w_sub + sc(20);
-                (w, sc(42), !s.dwm_round)
+                s.rows = rows;
+                s.more = more.map(|m| m.encode_utf16().collect()).unwrap_or_default();
+                s.row_h = sc(42);
+                let footer = if s.more.is_empty() { 0 } else { sc(24) };
+                (w, s.row_h * s.rows.len() as i32 + footer, !s.dwm_round)
             });
 
             let work = mi.rcWork;
@@ -640,28 +674,57 @@ mod platform {
                 FillRect(dc, &rc, s.bg);
                 SetBkMode(dc, 1); // TRANSPARENT
                 let fmt = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
-
-                let mut x = sc(18);
                 let icon: Vec<u16> = ICON.encode_utf16().collect();
-                SelectObject(dc, s.f_icon);
-                SetTextColor(dc, FG);
-                let mut r = RECT { left: x, top: 0, right: x + s.w_icon, bottom: rc.bottom - sc(1) };
-                DrawTextW(dc, icon.as_ptr(), icon.len() as i32, &mut r, fmt);
-                x += s.w_icon + sc(8);
+                let text_x = sc(18) + s.w_icon + sc(8);
+                let divider = |top: i32| {
+                    let r = RECT { left: sc(14), top, right: rc.right - sc(14), bottom: top + sc(1).max(1) };
+                    FillRect(dc, &r, s.line);
+                };
 
-                SelectObject(dc, s.f_title);
-                let mut r = RECT { left: x, top: 0, right: x + s.w_title, bottom: rc.bottom };
-                DrawTextW(dc, s.title.as_ptr(), s.title.len() as i32, &mut r, fmt);
-                x += s.w_title + sc(14);
+                for (i, row) in s.rows.iter().enumerate() {
+                    let top = i as i32 * s.row_h;
+                    let bottom = top + s.row_h;
+                    if i > 0 {
+                        divider(top);
+                    }
+                    SelectObject(dc, s.f_icon);
+                    SetTextColor(dc, FG);
+                    let mut r = RECT { left: sc(18), top, right: sc(18) + s.w_icon, bottom: bottom - sc(1) };
+                    DrawTextW(dc, icon.as_ptr(), icon.len() as i32, &mut r, fmt);
 
-                if !s.sub.is_empty() {
+                    SelectObject(dc, s.f_title);
+                    let mut r = RECT { left: text_x, top, right: text_x + row.w_title, bottom };
+                    DrawTextW(dc, row.title.as_ptr(), row.title.len() as i32, &mut r, fmt);
+
+                    if !row.sub.is_empty() {
+                        SelectObject(dc, s.f_sub);
+                        SetTextColor(dc, FG_DIM);
+                        let x = text_x + row.w_title + sc(14);
+                        let mut r = RECT { left: x, top, right: rc.right, bottom };
+                        DrawTextW(dc, row.sub.as_ptr(), row.sub.len() as i32, &mut r, fmt);
+                    }
+                }
+                if !s.more.is_empty() {
+                    let top = s.rows.len() as i32 * s.row_h;
+                    divider(top);
                     SelectObject(dc, s.f_sub);
                     SetTextColor(dc, FG_DIM);
-                    let mut r = RECT { left: x, top: 0, right: rc.right, bottom: rc.bottom };
-                    DrawTextW(dc, s.sub.as_ptr(), s.sub.len() as i32, &mut r, fmt);
+                    let mut r = RECT { left: text_x, top, right: rc.right, bottom: rc.bottom };
+                    DrawTextW(dc, s.more.as_ptr(), s.more.len() as i32, &mut r, fmt);
                 }
             });
             EndPaint(hwnd, &ps);
+        }
+    }
+
+    /// After the items changed: close when none are left, otherwise lay out again.
+    unsafe fn refresh(hwnd: HWND, any_left: bool) {
+        unsafe {
+            if any_left {
+                layout(hwnd);
+            } else {
+                DestroyWindow(hwnd);
+            }
         }
     }
 
@@ -674,8 +737,19 @@ mod platform {
                 }
                 WM_ERASEBKGND => 1,
                 WM_MOUSEACTIVATE => MA_NOACTIVATE,
-                WM_LBUTTONUP | WM_RBUTTONUP => {
-                    DestroyWindow(hwnd);
+                WM_LBUTTONUP => {
+                    // a click removes that row's item (the "+N" line does nothing)
+                    let y = ((lp >> 16) & 0xFFFF) as u16 as i16 as i32;
+                    let left = ST.with(|s| {
+                        let mut s = s.borrow_mut();
+                        let row = (y / s.row_h.max(1)).max(0) as usize;
+                        s.items.remove_row(row)
+                    });
+                    refresh(hwnd, left);
+                    0
+                }
+                WM_RBUTTONUP => {
+                    DestroyWindow(hwnd); // right-click clears everything
                     0
                 }
                 WM_COPYDATA => {
@@ -684,9 +758,9 @@ mod platform {
                         return 0;
                     }
                     let data = std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2);
-                    let payload = String::from_utf16_lossy(data);
-                    ST.with(|s| set_payload(&mut s.borrow_mut(), &payload));
-                    layout(hwnd);
+                    let Some(m) = Msg::decode(&String::from_utf16_lossy(data)) else { return 0 };
+                    let left = ST.with(|s| s.borrow_mut().items.apply(m));
+                    refresh(hwnd, left);
                     1
                 }
                 WM_TIMER if wp == TOPMOST_TIMER => {

@@ -16,7 +16,9 @@ Unlike OS notifications that fade after a few seconds, it stays until you close 
 | Back from a break | Missed | **Right there** |
 | Focus | May steal it | Never steals it |
 
-The banner closes when you click it or type in Claude Code again.
+Each Claude Code session gets its own row, so when several projects finish one after another,
+none of them is lost. A row closes when you click it or type in that session again;
+right-click clears them all.
 
 ## Install
 

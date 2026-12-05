@@ -9,7 +9,8 @@
 //! run-time dependencies. Without them, or without an X server, the banner falls back to
 //! the desktop's notifications (`notify-send`, then `zenity`).
 
-use crate::unix::{self, Msg};
+use crate::items::{Item, Items, MAX_ROWS, Msg};
+use crate::unix;
 use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
@@ -18,46 +19,50 @@ use std::ptr::{null, null_mut};
 
 pub use crate::unix::{attach_console, os_prefers_korean};
 
-pub fn show(title: &str, sub: &str) {
-    let payload = format!("{title}\n{sub}");
-    if !unix::send(&Msg::Show(payload.clone())) {
-        unix::spawn_detached(&payload);
+pub fn show(item: Item) {
+    let msg = Msg::Show(item);
+    if !unix::send(&msg) {
+        unix::spawn_detached(&msg.encode());
     }
 }
 
-pub fn dismiss() {
-    unix::send(&Msg::Dismiss);
+/// `Some(id)` removes that session's item; `None` closes the banner.
+pub fn dismiss(id: Option<String>) {
+    unix::send(&Msg::Dismiss(id));
 }
 
 pub fn run_overlay(payload: &str) {
-    let msg = || Msg::Show(payload.to_string());
-    if unix::send(&msg()) {
-        return; // a banner is already up and now shows this text
+    let Some(msg) = Msg::decode(payload) else { return };
+    if unix::send(&msg) {
+        return; // a banner is already up and now has this item
     }
     let Some(mut banner) = (unsafe { Banner::open() }) else {
-        notify(payload);
+        if let Msg::Show(item) = msg {
+            notify(&item);
+        }
         return;
     };
     let Some(listener) = unix::bind() else {
-        unix::send(&msg()); // another hook started a banner at the same moment
+        unix::send(&msg); // another hook started a banner at the same moment
         return;
     };
-    unsafe { banner.run(payload, listener) }
+    if banner.items.apply(msg) {
+        unsafe { banner.run(listener) }
+    }
 }
 
 /// Fallback: critical notifications stay until dismissed on most desktops. Without a
 /// notification daemon (WSLg, some window managers) notify-send fails; then use zenity.
-fn notify(payload: &str) {
-    let (title, sub) = payload.split_once('\n').unwrap_or((payload, ""));
+fn notify(item: &Item) {
     let quiet = |c: &mut Command| {
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     };
     let mut n = Command::new("notify-send");
-    n.args(["-u", "critical", "-a", "Claude Code", title, sub]);
+    n.args(["-u", "critical", "-a", "Claude Code", &item.title, &item.sub]);
     quiet(&mut n);
     if !n.status().is_ok_and(|s| s.success()) {
         let mut z = Command::new("zenity");
-        z.args(["--info", "--title=Claude Code", &format!("--text={title}\n{sub}")]);
+        z.args(["--info", "--title=Claude Code", &format!("--text={}\n{}", item.title, item.sub)]);
         quiet(&mut z);
         let _ = z.status();
     }
@@ -168,12 +173,16 @@ struct XRectangle {
     height: u16,
 }
 
-/// XEvent is a 24-long union; only the type and a button event's button are read.
+/// XEvent is a 24-long union; only the type and a button event's y and button are read.
 #[repr(C)]
 struct XEvent([c_long; 24]);
 impl XEvent {
     fn kind(&self) -> c_int {
         self.0[0] as c_int
+    }
+    /// XButtonEvent.y (offset 68 on LP64), relative to the window
+    fn y(&self) -> c_int {
+        unsafe { *(self.0.as_ptr().cast::<u8>().add(68).cast::<c_int>()) }
     }
     /// XButtonEvent.button (offset 84 on LP64)
     fn button(&self) -> c_uint {
@@ -235,6 +244,7 @@ dylib!(Cairo ["libcairo.so.2\0", "libcairo.so\0"] {
     fn cairo_close_path(Ptr);
     fn cairo_fill(Ptr);
     fn cairo_move_to(Ptr, f64, f64);
+    fn cairo_rectangle(Ptr, f64, f64, f64, f64);
 });
 
 dylib!(Pango ["libpango-1.0.so.0\0", "libpango-1.0.so\0"] {
@@ -256,6 +266,9 @@ dylib!(PangoCairo ["libpangocairo-1.0.so.0\0", "libpangocairo-1.0.so\0"] {
 const BG: (f64, f64, f64) = (0xD9 as f64 / 255.0, 0x77 as f64 / 255.0, 0x57 as f64 / 255.0);
 const FG: (f64, f64, f64) = (1.0, 1.0, 1.0);
 const FG_DIM: (f64, f64, f64) = (0xFB as f64 / 255.0, 0xE1 as f64 / 255.0, 0xD6 as f64 / 255.0);
+const LINE: (f64, f64, f64) = (0xE6 as f64 / 255.0, 0x95 as f64 / 255.0, 0x7B as f64 / 255.0);
+const ROW_HEIGHT: f64 = 42.0;
+const FOOTER_HEIGHT: f64 = 24.0;
 const ICON: &str = "\u{273B}"; // ✻
 const RAISE_EVERY_MS: c_int = 3000;
 
@@ -299,8 +312,14 @@ struct Banner {
     argb: bool,
     scale: f64,
     icon: Text,
-    title: Text,
-    sub: Text,
+    /// title and subtitle layouts, one pair per row
+    rows: Vec<(Text, Text)>,
+    /// "+N" when more items than rows
+    more: Text,
+    items: Items,
+    shown: usize,
+    has_more: bool,
+    row_h: i32,
     w: i32,
     h: i32,
 }
@@ -382,8 +401,8 @@ impl Banner {
                 Text { layout, w: 0, h: 0 }
             };
             let icon = text(c"Sans", 17.0);
-            let title = text(c"Sans Bold", 15.0);
-            let sub = text(c"Sans", 12.0);
+            let rows = (0..MAX_ROWS).map(|_| (text(c"Sans Bold", 15.0), text(c"Sans", 12.0))).collect();
+            let more = text(c"Sans", 12.0);
 
             Some(Banner {
                 xrandr: Xrandr::load(),
@@ -400,8 +419,12 @@ impl Banner {
                 argb,
                 scale,
                 icon,
-                title,
-                sub,
+                rows,
+                more,
+                items: Items::default(),
+                shown: 0,
+                has_more: false,
+                row_h: 0,
                 w: 0,
                 h: 0,
             })
@@ -419,23 +442,36 @@ impl Banner {
         }
     }
 
-    /// Sets the text, resizes, and moves the banner to the top center of the monitor with
-    /// the mouse pointer.
-    unsafe fn update(&mut self, payload: &str) {
+    /// Lays the items out as rows (newest first), resizes, and moves the banner to the top
+    /// center of the monitor with the mouse pointer.
+    unsafe fn relayout(&mut self) {
         unsafe {
-            let (t, s) = payload.split_once('\n').unwrap_or((payload, ""));
-            let (mut icon, mut title, mut sub) = (self.icon, self.title, self.sub);
+            let mut icon = self.icon;
             self.set_text(&mut icon, ICON);
-            self.set_text(&mut title, t);
-            self.set_text(&mut sub, s);
-            if s.is_empty() {
-                sub.w = 0;
+            self.icon = icon;
+            let text_x = self.sc(18.0) + self.icon.w + self.sc(8.0);
+            let mut rows = std::mem::take(&mut self.rows);
+            let mut w = 0;
+            for (item, (title, sub)) in self.items.visible().iter().zip(rows.iter_mut()) {
+                self.set_text(title, &item.title);
+                self.set_text(sub, &item.sub);
+                if item.sub.is_empty() {
+                    sub.w = 0;
+                }
+                let sub_w = if sub.w > 0 { self.sc(14.0) + sub.w } else { 0 };
+                w = w.max(text_x + title.w + sub_w + self.sc(20.0));
             }
-            (self.icon, self.title, self.sub) = (icon, title, sub);
+            self.rows = rows;
+            self.shown = self.items.visible().len();
+            let label = self.items.more_label();
+            self.has_more = label.is_some();
+            let mut more = self.more;
+            self.set_text(&mut more, label.as_deref().unwrap_or(""));
+            self.more = more;
 
-            let sub_w = if self.sub.w > 0 { self.sc(14.0) + self.sub.w } else { 0 };
-            self.w = self.sc(18.0) + self.icon.w + self.sc(8.0) + self.title.w + sub_w + self.sc(20.0);
-            self.h = self.sc(42.0);
+            self.row_h = self.sc(ROW_HEIGHT);
+            self.w = w;
+            self.h = self.row_h * self.shown as i32 + if self.has_more { self.sc(FOOTER_HEIGHT) } else { 0 };
 
             let (mx, my, mw, mh) = self.monitor_with_pointer();
             let top = self.work_area_top(my, mh);
@@ -449,6 +485,14 @@ impl Banner {
             (self.x.XRaiseWindow)(self.dpy, self.win);
             self.draw();
         }
+    }
+
+    /// After the items changed: quit when none are left, otherwise lay out again.
+    unsafe fn refresh(&mut self, any_left: bool) {
+        if !any_left {
+            quit();
+        }
+        unsafe { self.relayout() }
     }
 
     unsafe fn monitor_with_pointer(&self) -> (i32, i32, i32, i32) {
@@ -535,18 +579,34 @@ impl Banner {
             (c.cairo_set_source_rgba)(cr, BG.0, BG.1, BG.2, 1.0);
             (c.cairo_fill)(cr);
 
-            let mut x = self.sc(18.0);
-            let mut put = |t: &Text, color: (f64, f64, f64), gap: f64| {
-                (c.cairo_move_to)(cr, x as f64, ((self.h - t.h) / 2) as f64);
+            let put = |t: &Text, color: (f64, f64, f64), x: i32, y0: i32, band: i32| {
+                (c.cairo_move_to)(cr, x as f64, (y0 + (band - t.h) / 2) as f64);
                 (c.cairo_set_source_rgba)(cr, color.0, color.1, color.2, 1.0);
                 (self.pc.pango_cairo_update_layout)(cr, t.layout);
                 (self.pc.pango_cairo_show_layout)(cr, t.layout);
-                x += t.w + self.sc(gap);
             };
-            put(&self.icon, FG, 8.0);
-            put(&self.title, FG, 14.0);
-            if self.sub.w > 0 {
-                put(&self.sub, FG_DIM, 0.0);
+            let divider = |y: i32| {
+                let inset = self.sc(14.0) as f64;
+                (c.cairo_rectangle)(cr, inset, y as f64, w - 2.0 * inset, self.sc(1.0).max(1) as f64);
+                (c.cairo_set_source_rgba)(cr, LINE.0, LINE.1, LINE.2, 1.0);
+                (c.cairo_fill)(cr);
+            };
+            let text_x = self.sc(18.0) + self.icon.w + self.sc(8.0);
+            for (i, (title, sub)) in self.rows.iter().take(self.shown).enumerate() {
+                let y0 = self.row_h * i as i32;
+                if i > 0 {
+                    divider(y0);
+                }
+                put(&self.icon, FG, self.sc(18.0), y0, self.row_h);
+                put(title, FG, text_x, y0, self.row_h);
+                if sub.w > 0 {
+                    put(sub, FG_DIM, text_x + title.w + self.sc(14.0), y0, self.row_h);
+                }
+            }
+            if self.has_more {
+                let y0 = self.row_h * self.shown as i32;
+                divider(y0);
+                put(&self.more, FG_DIM, text_x, y0, self.h - y0);
             }
             (c.cairo_destroy)(cr);
             (c.cairo_surface_flush)(self.surface);
@@ -556,10 +616,10 @@ impl Banner {
 
     /// Event loop: X events and banner-socket messages on one thread (Xlib is not
     /// thread-safe), re-raising the window whenever nothing happened for a while.
-    unsafe fn run(&mut self, payload: &str, listener: UnixListener) {
+    unsafe fn run(&mut self, listener: UnixListener) {
         unsafe {
             let _ = listener.set_nonblocking(true);
-            self.update(payload);
+            self.relayout();
             (self.x.XMapRaised)(self.dpy, self.win);
             (self.x.XFlush)(self.dpy);
             let xfd = (self.x.XConnectionNumber)(self.dpy);
@@ -569,9 +629,15 @@ impl Banner {
                     (self.x.XNextEvent)(self.dpy, &mut ev);
                     const EXPOSE: c_int = 12;
                     const BUTTON_RELEASE: c_int = 5;
-                    match ev.kind() {
-                        EXPOSE => self.draw(),
-                        BUTTON_RELEASE if (1..=3).contains(&ev.button()) => quit(), // not the wheel
+                    match (ev.kind(), ev.button()) {
+                        (EXPOSE, _) => self.draw(),
+                        // a click removes that row's item (the "+N" line does nothing)
+                        (BUTTON_RELEASE, 1) => {
+                            let row = (ev.y().max(0) / self.row_h.max(1)) as usize;
+                            let left = self.items.remove_row(row);
+                            self.refresh(left);
+                        }
+                        (BUTTON_RELEASE, 3) => quit(), // right-click clears everything
                         _ => {}
                     }
                 }
@@ -587,10 +653,9 @@ impl Banner {
                         }
                         if fds[1].revents & POLLIN != 0 {
                             while let Ok((stream, _)) = listener.accept() {
-                                match unix::read_msg(stream) {
-                                    Some(Msg::Show(p)) => self.update(&p),
-                                    Some(Msg::Dismiss) => quit(),
-                                    None => {}
+                                if let Some(msg) = unix::read_msg(stream) {
+                                    let left = self.items.apply(msg);
+                                    self.refresh(left);
                                 }
                             }
                         }
