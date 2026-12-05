@@ -277,10 +277,17 @@ dylib!(PangoCairo ["libpangocairo-1.0.so.0\0", "libpangocairo-1.0.so\0"] {
 
 // ── banner ──
 
-const BG: (f64, f64, f64) = (0xD9 as f64 / 255.0, 0x77 as f64 / 255.0, 0x57 as f64 / 255.0);
-const FG: (f64, f64, f64) = (1.0, 1.0, 1.0);
-const FG_DIM: (f64, f64, f64) = (0xFB as f64 / 255.0, 0xE1 as f64 / 255.0, 0xD6 as f64 / 255.0);
-const LINE: (f64, f64, f64) = (0xE6 as f64 / 255.0, 0x95 as f64 / 255.0, 0x7B as f64 / 255.0);
+/// Dark mode as GNOME (and desktops that follow its setting) or `GTK_THEME` report it.
+fn desktop_prefers_dark() -> bool {
+    if let Ok(t) = std::env::var("GTK_THEME") {
+        return t.to_ascii_lowercase().ends_with(":dark");
+    }
+    Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("prefer-dark"))
+}
 const ROW_HEIGHT: f64 = 42.0;
 const FOOTER_HEIGHT: f64 = 24.0;
 const ICON: &str = "\u{273B}"; // ✻
@@ -349,6 +356,7 @@ struct Banner {
     wx: i32,
     wy: i32,
     opacity: f64,
+    pal: &'static crate::theme::Palette,
     /// Saved position (fractions of the work area), None for top center.
     pos: Option<(f64, f64)>,
     /// Dragged during this banner's life: stay on the monitor it was dragged to.
@@ -392,7 +400,9 @@ impl Banner {
             const BUTTON1_MOTION: c_long = 1 << 8;
             const XC_HAND2: c_uint = 60;
             let mut attrs: XSetWindowAttributes = std::mem::zeroed();
-            attrs.background_pixel = if argb { 0 } else { 0xD97757 };
+            let pal = crate::theme::palette(desktop_prefers_dark);
+            let bg = pal.bg;
+            attrs.background_pixel = if argb { 0 } else { (bg.0 as c_ulong) << 16 | (bg.1 as c_ulong) << 8 | bg.2 as c_ulong };
             attrs.border_pixel = 0;
             attrs.override_redirect = 1; // no focus, no decorations, our own position
             attrs.event_mask = EXPOSURE | BUTTON_PRESS | BUTTON_RELEASE | BUTTON1_MOTION;
@@ -463,6 +473,7 @@ impl Banner {
                 wx: 0,
                 wy: 0,
                 opacity: crate::config::opacity(),
+                pal,
                 pos: crate::config::position(),
                 dragged: false,
                 drag: None,
@@ -638,25 +649,37 @@ impl Banner {
             }
             let (w, h, r) = (self.w as f64, self.h as f64, self.sc(10.0) as f64);
             let deg = std::f64::consts::PI / 180.0;
-            (c.cairo_new_sub_path)(cr);
-            (c.cairo_arc)(cr, w - r, r, r, -90.0 * deg, 0.0);
-            (c.cairo_arc)(cr, w - r, h - r, r, 0.0, 90.0 * deg);
-            (c.cairo_arc)(cr, r, h - r, r, 90.0 * deg, 180.0 * deg);
-            (c.cairo_arc)(cr, r, r, r, 180.0 * deg, 270.0 * deg);
-            (c.cairo_close_path)(cr);
-            (c.cairo_set_source_rgba)(cr, BG.0, BG.1, BG.2, 1.0);
-            (c.cairo_fill)(cr);
+            let pal = self.pal;
+            let set = |color: crate::theme::Rgb| {
+                let (r, g, b) = color.f();
+                (c.cairo_set_source_rgba)(cr, r, g, b, 1.0);
+            };
+            // the outline, then the background one pixel inside it
+            let rounded = |i: f64| {
+                let r = r - i;
+                (c.cairo_new_sub_path)(cr);
+                (c.cairo_arc)(cr, w - i - r, i + r, r, -90.0 * deg, 0.0);
+                (c.cairo_arc)(cr, w - i - r, h - i - r, r, 0.0, 90.0 * deg);
+                (c.cairo_arc)(cr, i + r, h - i - r, r, 90.0 * deg, 180.0 * deg);
+                (c.cairo_arc)(cr, i + r, i + r, r, 180.0 * deg, 270.0 * deg);
+                (c.cairo_close_path)(cr);
+                (c.cairo_fill)(cr);
+            };
+            set(pal.border);
+            rounded(0.0);
+            set(pal.bg);
+            rounded(self.sc(1.0).max(1) as f64);
 
-            let put = |t: &Text, color: (f64, f64, f64), x: i32, y0: i32, band: i32| {
+            let put = |t: &Text, color: crate::theme::Rgb, x: i32, y0: i32, band: i32| {
                 (c.cairo_move_to)(cr, x as f64, (y0 + (band - t.h) / 2) as f64);
-                (c.cairo_set_source_rgba)(cr, color.0, color.1, color.2, 1.0);
+                set(color);
                 (self.pc.pango_cairo_update_layout)(cr, t.layout);
                 (self.pc.pango_cairo_show_layout)(cr, t.layout);
             };
             let divider = |y: i32| {
                 let inset = self.sc(14.0) as f64;
                 (c.cairo_rectangle)(cr, inset, y as f64, w - 2.0 * inset, self.sc(1.0).max(1) as f64);
-                (c.cairo_set_source_rgba)(cr, LINE.0, LINE.1, LINE.2, 1.0);
+                set(pal.line);
                 (c.cairo_fill)(cr);
             };
             let text_x = self.sc(18.0) + self.icon.w + self.sc(8.0);
@@ -665,16 +688,16 @@ impl Banner {
                 if i > 0 {
                     divider(y0);
                 }
-                put(&self.icon, FG, self.sc(18.0), y0, self.row_h);
-                put(title, FG, text_x, y0, self.row_h);
+                put(&self.icon, pal.icon, self.sc(18.0), y0, self.row_h);
+                put(title, pal.fg, text_x, y0, self.row_h);
                 if sub.w > 0 {
-                    put(sub, FG_DIM, text_x + title.w + self.sc(14.0), y0, self.row_h);
+                    put(sub, pal.fg_dim, text_x + title.w + self.sc(14.0), y0, self.row_h);
                 }
             }
             if self.has_more {
                 let y0 = self.row_h * self.shown as i32;
                 divider(y0);
-                put(&self.more, FG_DIM, text_x, y0, self.h - y0);
+                put(&self.more, pal.fg_dim, text_x, y0, self.h - y0);
             }
             if translucent {
                 (c.cairo_pop_group_to_source)(cr);

@@ -165,10 +165,22 @@ unsafe fn release(obj: Id) {
     }
 }
 
-unsafe fn srgb(r: u8, g: u8, b: u8) -> Id {
-    let c = |v: u8| v as f64 / 255.0;
+unsafe fn srgb(color: crate::theme::Rgb) -> Id {
+    let (r, g, b) = color.f();
+    unsafe { retain(msg![Id; class("NSColor\0"), "colorWithSRGBRed:green:blue:alpha:", r => f64, g => f64, b => f64, 1.0 => f64]) }
+}
+
+/// System Settings > Appearance is Dark (or Auto, and it is dark now).
+fn system_prefers_dark() -> bool {
     unsafe {
-        retain(msg![Id; class("NSColor\0"), "colorWithSRGBRed:green:blue:alpha:", c(r) => f64, c(g) => f64, c(b) => f64, 1.0 => f64])
+        let app: Id = msg![Id; class("NSApplication\0"), "sharedApplication"];
+        let appearance: Id = msg![Id; app, "effectiveAppearance"];
+        if appearance.is_null() {
+            return false;
+        }
+        let name: Id = msg![Id; appearance, "name"];
+        let s: *const c_char = if name.is_null() { std::ptr::null() } else { msg![*const c_char; name, "UTF8String"] };
+        !s.is_null() && std::ffi::CStr::from_ptr(s).to_bytes().windows(4).any(|w| w == b"Dark")
     }
 }
 
@@ -212,6 +224,7 @@ struct Ui {
     panel: Id,
     view: Id,
     bg: Id,
+    border: Id,
     line: Id,
     a_icon: Id,
     a_title: Id,
@@ -252,8 +265,7 @@ unsafe fn run(items: Items) {
         let f_icon: Id = msg![Id; class("NSFont\0"), "systemFontOfSize:", 17.0 => f64];
         let f_title: Id = msg![Id; class("NSFont\0"), "boldSystemFontOfSize:", 15.0 => f64];
         let f_sub: Id = msg![Id; class("NSFont\0"), "systemFontOfSize:", 12.0 => f64];
-        let white = srgb(0xFF, 0xFF, 0xFF);
-        let dim = srgb(0xFB, 0xE1, 0xD6);
+        let pal = crate::theme::palette(system_prefers_dark);
 
         let rect = CGRect { origin: CGPoint::default(), size: CGSize { width: 300.0, height: ROW_HEIGHT } };
         const BORDERLESS: usize = 0;
@@ -281,15 +293,16 @@ unsafe fn run(items: Items) {
         msg![(); panel, "setContentView:", view => Id];
 
         let icon = nsstring(ICON);
-        let a_icon = attrs(f_icon, white);
+        let a_icon = attrs(f_icon, srgb(pal.icon));
         let ui = Ui {
             panel,
             view,
-            bg: srgb(0xD9, 0x77, 0x57),
-            line: srgb(0xE6, 0x95, 0x7B),
+            bg: srgb(pal.bg),
+            border: srgb(pal.border),
+            line: srgb(pal.line),
             a_icon,
-            a_title: attrs(f_title, white),
-            a_sub: attrs(f_sub, dim),
+            a_title: attrs(f_title, srgb(pal.fg)),
+            a_sub: attrs(f_sub, srgb(pal.fg_dim)),
             icon,
             s_icon: text_size(icon, a_icon),
             items,
@@ -496,10 +509,19 @@ extern "C" fn draw_rect(_this: Id, _cmd: Sel, _dirty: CGRect) {
         let Some(ui) = u.as_ref() else { return };
         unsafe {
             let bounds = CGRect { origin: CGPoint::default(), size: CGSize { width: ui.width, height: ui.height } };
-            msg![(); ui.bg, "set"];
-            let path: Id = msg![Id; class("NSBezierPath\0"), "bezierPathWithRoundedRect:xRadius:yRadius:",
-                bounds => CGRect, RADIUS => f64, RADIUS => f64];
-            msg![(); path, "fill"];
+            // the outline, then the background one point inside it
+            let rounded = |color: Id, inset: f64| {
+                let r = CGRect {
+                    origin: CGPoint { x: inset, y: inset },
+                    size: CGSize { width: bounds.size.width - 2.0 * inset, height: bounds.size.height - 2.0 * inset },
+                };
+                msg![(); color, "set"];
+                let path: Id = msg![Id; class("NSBezierPath\0"), "bezierPathWithRoundedRect:xRadius:yRadius:",
+                    r => CGRect, RADIUS - inset => f64, RADIUS - inset => f64];
+                msg![(); path, "fill"];
+            };
+            rounded(ui.border, 0.0);
+            rounded(ui.bg, 1.0);
 
             // (x, bottom of the band, band height)
             let draw = |s: Id, attrs: Id, size: CGSize, x: f64, y0: f64, band: f64| {

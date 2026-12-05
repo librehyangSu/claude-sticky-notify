@@ -40,13 +40,15 @@ Hooks pass `session_id`; send it by hand with
 - [ ] `echo '{"session_id":"b"}' | $BIN dismiss` removes only `b`'s row; the last one closes the banner
 - [ ] Clicking a row removes only that row; right-click closes the banner
 
-## 4. Position and opacity
+## 4. Position, opacity and theme
 
 - [ ] Dragging the banner moves it with the pointer; a tiny wobble while clicking still counts as a click
 - [ ] The next banner opens where the last one was dropped (`config` shows `position x,y`)
 - [ ] A banner dropped half off screen moves back inside the screen
 - [ ] With a second monitor: a banner dragged there stays there while new rows arrive
 - [ ] `config reset position` → back to the top center
+- [ ] `config set theme light` / `dark` / `clay`: the next banner uses those colors; only the ✻ is clay in light and dark
+- [ ] `config set theme auto` follows the OS light/dark mode (Windows: app mode; macOS: Appearance; Linux: GNOME `color-scheme` or `GTK_THEME=Adwaita:dark`)
 - [ ] `config set opacity 0.5` → the next banner is see-through; `config reset opacity` → opaque
       (Linux: only with a compositor)
 

@@ -21,6 +21,7 @@ mod install;
 mod items;
 mod json;
 mod place;
+mod theme;
 
 use std::io::{IsTerminal, Read};
 use std::time::Duration;
@@ -355,6 +356,11 @@ mod platform {
         fn SetHandleInformation(h: HANDLE, mask: u32, flags: u32) -> i32;
         fn GetUserDefaultUILanguage() -> u16;
     }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(key: isize, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, size: *mut u32) -> i32;
+    }
+
     #[link(name = "imm32")]
     unsafe extern "system" {
         fn ImmDisableIME(thread: u32) -> i32;
@@ -399,14 +405,28 @@ mod platform {
     const TOPMOST_TIMER: usize = 1;
     const TRIM_TIMER: usize = 2;
 
-    // 색상 (COLORREF = 0x00BBGGRR). Claude 오렌지 #D97757
-    const BG: u32 = rgb(0xD9, 0x77, 0x57);
-    const FG: u32 = rgb(0xFF, 0xFF, 0xFF);
-    const FG_DIM: u32 = rgb(0xFB, 0xE1, 0xD6);
-    const LINE: u32 = rgb(0xE6, 0x95, 0x7B); // divider between rows
+    /// COLORREF (0x00BBGGRR)
+    fn rgb(c: crate::theme::Rgb) -> u32 {
+        c.0 as u32 | (c.1 as u32) << 8 | (c.2 as u32) << 16
+    }
 
-    const fn rgb(r: u32, g: u32, b: u32) -> u32 {
-        r | (g << 8) | (b << 16)
+    /// The banner colors, chosen once per banner.
+    fn pal() -> &'static crate::theme::Palette {
+        static PAL: std::sync::OnceLock<&'static crate::theme::Palette> = std::sync::OnceLock::new();
+        PAL.get_or_init(|| crate::theme::palette(apps_use_dark_theme))
+    }
+
+    /// Settings > Personalization > Colors > "Choose your app mode": Dark.
+    fn apps_use_dark_theme() -> bool {
+        const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+        const RRF_RT_REG_DWORD: u32 = 0x10;
+        let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        let value = wide("AppsUseLightTheme");
+        let (mut data, mut size) = (1u32, 4u32);
+        let ok = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&mut data as *mut u32).cast(), &mut size)
+        } == 0;
+        ok && data == 0
     }
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -616,14 +636,14 @@ mod platform {
             }
             let pref = DWMWCP_ROUND;
             let ok = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&pref as *const u32).cast(), 4) >= 0;
-            let border = BG;
+            let border = rgb(pal().border);
             DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&border as *const u32).cast(), 4);
             ST.with(|s| {
                 let mut s = s.borrow_mut();
                 s.dwm_round = ok;
                 s.pos = crate::config::position();
-                s.bg = CreateSolidBrush(BG);
-                s.line = CreateSolidBrush(LINE);
+                s.bg = CreateSolidBrush(rgb(pal().bg));
+                s.line = CreateSolidBrush(rgb(pal().line));
             });
             layout(hwnd);
             SetTimer(hwnd, TOPMOST_TIMER, 3000, null());
@@ -752,17 +772,18 @@ mod platform {
                         divider(top);
                     }
                     SelectObject(dc, s.f_icon);
-                    SetTextColor(dc, FG);
+                    SetTextColor(dc, rgb(pal().icon));
                     let mut r = RECT { left: sc(18), top, right: sc(18) + s.w_icon, bottom: bottom - sc(1) };
                     DrawTextW(dc, icon.as_ptr(), icon.len() as i32, &mut r, fmt);
 
                     SelectObject(dc, s.f_title);
+                    SetTextColor(dc, rgb(pal().fg));
                     let mut r = RECT { left: text_x, top, right: text_x + row.w_title, bottom };
                     DrawTextW(dc, row.title.as_ptr(), row.title.len() as i32, &mut r, fmt);
 
                     if !row.sub.is_empty() {
                         SelectObject(dc, s.f_sub);
-                        SetTextColor(dc, FG_DIM);
+                        SetTextColor(dc, rgb(pal().fg_dim));
                         let x = text_x + row.w_title + sc(14);
                         let mut r = RECT { left: x, top, right: rc.right, bottom };
                         DrawTextW(dc, row.sub.as_ptr(), row.sub.len() as i32, &mut r, fmt);
@@ -772,7 +793,7 @@ mod platform {
                     let top = s.rows.len() as i32 * s.row_h;
                     divider(top);
                     SelectObject(dc, s.f_sub);
-                    SetTextColor(dc, FG_DIM);
+                    SetTextColor(dc, rgb(pal().fg_dim));
                     let mut r = RECT { left: text_x, top, right: rc.right, bottom: rc.bottom };
                     DrawTextW(dc, s.more.as_ptr(), s.more.len() as i32, &mut r, fmt);
                 }
