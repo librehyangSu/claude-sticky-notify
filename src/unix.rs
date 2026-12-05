@@ -2,6 +2,7 @@
 //! banner process, and a per-user Unix socket that keeps a single banner and lets later
 //! hooks update or close it.
 
+use crate::items::Msg;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -61,30 +62,10 @@ fn socket_path() -> PathBuf {
     dir.join(format!("claude-sticky-notify-{}.sock", unsafe { getuid() }))
 }
 
-pub enum Msg {
-    Show(String),
-    Dismiss,
-}
-
-fn encode(msg: &Msg) -> String {
-    match msg {
-        Msg::Show(p) => format!("S{p}"),
-        Msg::Dismiss => "D".into(),
-    }
-}
-
-fn decode(s: &str) -> Option<Msg> {
-    match s.split_at_checked(1)? {
-        ("S", p) => Some(Msg::Show(p.to_string())),
-        ("D", _) => Some(Msg::Dismiss),
-        _ => None,
-    }
-}
-
 /// Sends a message to the running banner. Returns false if no banner is running.
 pub fn send(msg: &Msg) -> bool {
     match UnixStream::connect(socket_path()) {
-        Ok(mut s) => s.write_all(encode(msg).as_bytes()).is_ok(),
+        Ok(mut s) => s.write_all(msg.encode().as_bytes()).is_ok(),
         Err(_) => false,
     }
 }
@@ -109,7 +90,7 @@ pub fn read_msg(mut stream: UnixStream) -> Option<Msg> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
     let mut buf = String::new();
     let _ = stream.read_to_string(&mut buf);
-    decode(&buf)
+    Msg::decode(&buf)
 }
 
 /// Makes this process the running banner: messages are passed to `on_msg` on a background
@@ -132,15 +113,3 @@ pub fn cleanup() {
     let _ = std::fs::remove_file(socket_path());
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn message_roundtrip() {
-        assert!(matches!(decode(&encode(&Msg::Show("a\nb".into()))), Some(Msg::Show(p)) if p == "a\nb"));
-        assert!(matches!(decode(&encode(&Msg::Dismiss)), Some(Msg::Dismiss)));
-        assert!(decode("").is_none());
-        assert!(decode("X").is_none());
-    }
-}

@@ -29,7 +29,18 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - [ ] The banner never takes keyboard focus away from the app you are typing in
 - [ ] It appears on the screen you are using (Windows: the active window's; macOS: the mouse pointer's)
 
-## 3. Language
+## 3. Sessions
+
+Hooks pass `session_id`; send it by hand with
+`echo '{"session_id":"a","cwd":"/x/app-a"}' | $BIN done`.
+
+- [ ] Sessions `a` then `b`: one banner, two rows, `b` on top
+- [ ] `ask` for `a` updates `a`'s row in place (no third row)
+- [ ] Five sessions: three rows and a "+2" line
+- [ ] `echo '{"session_id":"b"}' | $BIN dismiss` removes only `b`'s row; the last one closes the banner
+- [ ] Clicking a row removes only that row; right-click closes the banner
+
+## 4. Language
 
 - [ ] `config set language ko` → next banner is Korean; `en` → English; `reset` → follows the OS
 - [ ] `auto` follows the OS: Windows display language; `LANG` / `LC_ALL` on Linux;
@@ -39,19 +50,20 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - [ ] A broken `claude-sticky-notify.json` (e.g. `{ broken`) still shows a banner;
       `config set` refuses to overwrite it
 
-## 4. In Claude Code
+## 5. In Claude Code
 
 - [ ] Start a new session; when Claude finishes, the done banner appears
 - [ ] A permission prompt or `AskUserQuestion` shows the ask banner
 - [ ] Sending the next prompt closes the banner (auto-close on)
+- [ ] Two sessions finish one after the other: both rows stay; answering one leaves the other
 
-## 5. Uninstall
+## 6. Uninstall
 
 - [ ] `$BIN uninstall` removes our hooks only, the settings file and the binary
 
 ## Platform notes
 
-**macOS** (native AppKit banner; CI also runs it in the `macos-banner` job and keeps a screenshot)
+**macOS** (native AppKit banner; CI also runs it in the `macos-banner` job)
 
 - Check both Apple Silicon and Intel builds if you can.
 - `curl` downloads are not quarantined, so Gatekeeper should not block the installer's binary.
@@ -60,7 +72,7 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - Light and dark mode, Retina and non-Retina screens, and a second monitor.
 
 **Linux** (native X11 banner with cairo/pango, loaded at run time; CI also runs it on Xvfb
-in the `linux-banner` job, with and without a compositor, and keeps screenshots)
+in the `linux-banner` job, with and without a compositor, and checks the row count by height)
 
 - Test GNOME and KDE, on X11 and Wayland (the banner uses XWayland there).
 - With a compositor the corners are transparent; without one the window is shaped.

@@ -18,8 +18,8 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
 
-  # Runs the real banner on a macOS desktop: it must start, update in place, close on
-  # `dismiss`, and never keep the hook waiting. The screenshot is kept as an artifact.
+  # Runs the real banner on a macOS desktop: it must start, keep one row per session, close
+  # when the last session is answered or on `dismiss`, and never keep the hook waiting.
   macos-banner:
     runs-on: macos-latest
     timeout-minutes: 15
@@ -34,41 +34,36 @@ jobs:
           set -eu
           bin=target/release/claude-sticky-notify
           banners() { pgrep -f "claude-sticky-notify --show" | wc -l | tr -d ' '; }
+          hook() { echo "{\"session_id\":\"$2\",\"cwd\":\"/Users/me/$2\"}" | "$bin" "$1"; sleep 1; }
+          expect() { [ "$(banners)" = "$1" ] || { echo "expected $1 banner(s): $2"; exit 1; }; }
 
           start=$(date +%s)
-          out=$(echo '{"cwd":"/Users/me/my-app"}' | "$bin" done)   # would block if the banner held the pipe
+          out=$(echo '{"session_id":"a","cwd":"/Users/me/a"}' | "$bin" done)   # would block if the banner held the pipe
           [ $(( $(date +%s) - start )) -lt 3 ] || { echo "hook did not return at once"; exit 1; }
           sleep 2
-          [ "$(banners)" = 1 ] || { echo "banner is not running"; exit 1; }
+          expect 1 "banner is not running"
 
-          echo '{"cwd":"/Users/me/my-app"}' | "$bin" ask
-          sleep 1
-          [ "$(banners)" = 1 ] || { echo "expected the same single banner"; exit 1; }
-          mkdir -p shots
-          screencapture -x shots/ask.png || echo "screencapture failed"
+          hook ask a;     expect 1 "same session updates its row"
+          hook ask b;     expect 1 "a second session joins the same banner"
           ps -o rss=,command= -p "$(pgrep -f 'claude-sticky-notify --show')" | sed 's/^/rss KB: /'
+          hook dismiss a; expect 1 "answering one session keeps the other"
+          hook dismiss b; expect 0 "answering the last session closes the banner"
 
-          "$bin" dismiss
-          sleep 1
-          [ "$(banners)" = 0 ] || { echo "dismiss did not close the banner"; exit 1; }
+          hook done c; hook done d
+          "$bin" dismiss; sleep 1
+          expect 0 "dismiss did not close the banner"
           echo ok
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: macos-banner
-          path: shots/
-          retention-days: 7
-          if-no-files-found: ignore
 
   # The same on a virtual X server, without and with a compositor (shaped window vs.
   # transparent corners), in Korean, and the notification fallback when there is no display.
+  # On X the banner's height also tells how many rows it shows (42 px each, scale 1).
   linux-banner:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xcompmgr imagemagick fonts-nanum libpangocairo-1.0-0 libxrandr2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xcompmgr x11-utils fonts-nanum libpangocairo-1.0-0 libxrandr2
       - run: cargo build --release --locked
       - name: Show, update and dismiss the banner
         run: |
@@ -76,31 +71,40 @@ jobs:
           bin=$PWD/target/release/claude-sticky-notify
           export CLAUDE_CONFIG_DIR=$(mktemp -d)
           banners() { pgrep -f "claude-sticky-notify --show" | wc -l | tr -d ' '; }
-          mkdir -p shots
+          height() { xwininfo -root -tree | sed -n 's/.*"Claude Code".* [0-9]*x\([0-9]*\)+.*/\1/p' | head -1; }
+          hook() { echo "{\"session_id\":\"$2\",\"cwd\":\"/home/me/$2\"}" | "$bin" "$1"; sleep 1; }
+          expect() { # $1 banners, $2 height, $3 what
+            [ "$(banners)" = "$1" ] || { echo "expected $1 banner(s): $3"; exit 1; }
+            [ "$1" = 0 ] || [ "$(height)" = "$2" ] || { echo "expected height $2, got $(height): $3"; exit 1; }
+          }
           Xvfb :99 -screen 0 1280x400x24 & sleep 1
           export DISPLAY=:99
 
-          check() { # $1: screenshot name
+          check() {
             start=$(date +%s)
-            out=$(echo '{"cwd":"/home/me/my-app"}' | "$bin" done)   # would block if the banner held the pipe
+            out=$(echo '{"session_id":"a","cwd":"/home/me/a"}' | "$bin" done)   # would block if the banner held the pipe
             [ $(( $(date +%s) - start )) -lt 3 ] || { echo "hook did not return at once"; exit 1; }
             sleep 1
-            [ "$(banners)" = 1 ] || { echo "banner is not running"; exit 1; }
-            echo '{"cwd":"/home/me/my-app"}' | "$bin" ask
-            sleep 1
-            [ "$(banners)" = 1 ] || { echo "expected the same single banner"; exit 1; }
-            import -window root -crop 1280x120+0+0 "shots/$1.png"
+            expect 1 42 "banner is not running"
+            hook ask a;     expect 1 42 "same session updates its row"
+            hook ask b;     expect 1 84 "a second session adds a row"
+            hook done c; hook done d
+            expect 1 150 "three rows and a +1 line"
             grep -E 'VmRSS|RssAnon' "/proc/$(pgrep -f 'claude-sticky-notify --show')/status" | tr -s ' \t' ' '
-            "$bin" dismiss
-            sleep 1
-            [ "$(banners)" = 0 ] || { echo "dismiss did not close the banner"; exit 1; }
+            hook dismiss a; expect 1 126 "answering a hidden session drops the +1 line"
+            hook dismiss b; hook dismiss c
+            expect 1 42 "one session left"
+            hook dismiss d; expect 0 0 "answering the last session closes the banner"
+            hook done e; hook done f
+            "$bin" dismiss; sleep 1
+            expect 0 0 "dismiss did not close the banner"
           }
 
-          check plain
+          check
           xcompmgr & comp=$!; sleep 1
-          check composited
+          check
           "$bin" config set language ko
-          check korean
+          check
           kill $comp
 
           # no display -> desktop notification (stub notify-send records the call)
@@ -112,10 +116,3 @@ jobs:
           cat notify.log
           grep -q 'my-app' notify.log || { echo "fallback notification was not sent"; exit 1; }
           echo ok
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-banner
-          path: shots/
-          retention-days: 7
-          if-no-files-found: ignore
