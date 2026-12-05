@@ -1,4 +1,4 @@
-﻿# claude-sticky-notify installer for Windows
+# claude-sticky-notify installer for Windows
 #
 #   irm https://raw.githubusercontent.com/librehyangSu/claude-sticky-notify/main/install.ps1 | iex
 #
@@ -23,7 +23,11 @@ try {
     Write-Host "Downloading $url"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $exe
+    } catch {
+        throw "Download failed: $url`nCheck that the release exists: https://github.com/$Repo/releases ($($_.Exception.Message))"
+    }
 
     $installArgs = @('install')
     if ($NoAutoDismiss) { $installArgs += '--no-auto-dismiss' }
