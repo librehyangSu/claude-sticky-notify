@@ -10,6 +10,11 @@ pub struct Item {
     pub id: String,
     pub title: String,
     pub sub: String,
+    /// Project folder name, to pick the right window when an app has several.
+    pub project: String,
+    /// The hook's ancestor processes, nearest first: where to look for the session's
+    /// window when the row is clicked (empty when unknown).
+    pub pids: Vec<u32>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -29,7 +34,10 @@ fn clean(s: &str) -> String {
 impl Msg {
     pub fn encode(&self) -> String {
         match self {
-            Msg::Show(i) => format!("S{SEP}{}{SEP}{}{SEP}{}", clean(&i.id), clean(&i.title), clean(&i.sub)),
+            Msg::Show(i) => {
+                let pids = i.pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+                format!("S{SEP}{}{SEP}{}{SEP}{}{SEP}{}{SEP}{pids}", clean(&i.id), clean(&i.title), clean(&i.sub), clean(&i.project))
+            }
             Msg::Dismiss(None) => "D".into(),
             Msg::Dismiss(Some(id)) => format!("D{SEP}{}", clean(id)),
         }
@@ -42,7 +50,9 @@ impl Msg {
                 let id = parts.next()?.to_string();
                 let title = parts.next()?.to_string();
                 let sub = parts.next().unwrap_or("").to_string();
-                Some(Msg::Show(Item { id, title, sub }))
+                let project = parts.next().unwrap_or("").to_string();
+                let pids = parts.next().unwrap_or("").split(',').filter_map(|p| p.parse().ok()).collect();
+                Some(Msg::Show(Item { id, title, sub, project, pids }))
             }
             "D" => Some(Msg::Dismiss(parts.next().map(str::to_string))),
             _ => None,
@@ -67,12 +77,13 @@ impl Items {
         !self.0.is_empty()
     }
 
-    /// Removes the item shown in `row` (a click). Returns false when nothing is left.
-    pub fn remove_row(&mut self, row: usize) -> bool {
-        if row < self.visible().len() {
-            self.0.remove(row);
-        }
-        !self.0.is_empty()
+    /// Removes and returns the item shown in `row` (a click); None outside the rows.
+    pub fn take_row(&mut self, row: usize) -> Option<Item> {
+        (row < self.visible().len()).then(|| self.0.remove(row))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     pub fn visible(&self) -> &[Item] {
@@ -95,19 +106,20 @@ mod tests {
     use super::*;
 
     fn item(id: &str, title: &str) -> Item {
-        Item { id: id.into(), title: title.into(), sub: format!("{id} · hint") }
+        Item { id: id.into(), title: title.into(), sub: format!("{id} · hint"), project: format!("p-{id}"), pids: vec![] }
     }
 
     #[test]
     fn messages_roundtrip() {
-        for msg in [Msg::Show(item("s1", "Task complete")), Msg::Dismiss(None), Msg::Dismiss(Some("s1".into())), Msg::Dismiss(Some(String::new()))] {
+        let with_pids = Item { pids: vec![42, 7, 1], ..item("s2", "Waiting") };
+        for msg in [Msg::Show(item("s1", "Task complete")), Msg::Show(with_pids), Msg::Dismiss(None), Msg::Dismiss(Some("s1".into())), Msg::Dismiss(Some(String::new()))] {
             let text = msg.encode();
             assert_eq!(Msg::decode(&text), Some(msg));
         }
         assert_eq!(Msg::decode(""), None);
         assert_eq!(Msg::decode("X"), None);
         // a separator inside a field cannot break the message
-        let tricky = Msg::Show(Item { id: "a\u{1f}b".into(), title: "t".into(), sub: "s".into() });
+        let tricky = Msg::Show(Item { id: "a\u{1f}b".into(), ..item("x", "t") });
         assert!(matches!(Msg::decode(&tricky.encode()), Some(Msg::Show(i)) if i.id == "a b" && i.title == "t"));
     }
 
@@ -142,10 +154,12 @@ mod tests {
         }
         assert_eq!(items.visible().len(), MAX_ROWS);
         assert_eq!(items.more_label().as_deref(), Some("+2"));
-        assert!(items.remove_row(1)); // "d"
+        assert_eq!(items.take_row(1).map(|i| i.id).as_deref(), Some("d"));
         assert_eq!(items.visible().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["e", "c", "b"]);
-        assert!(items.remove_row(7)); // outside the rows: nothing happens
+        assert_eq!(items.take_row(7), None); // outside the rows: nothing happens
         assert_eq!(items.hidden(), 1);
+        // a message from 0.2.x-era code (no project or pids) still decodes
+        assert!(matches!(Msg::decode("S\u{1f}a\u{1f}t\u{1f}s"), Some(Msg::Show(i)) if i.pids.is_empty() && i.project.is_empty()));
         assert!(!items.apply(Msg::Dismiss(None)));
     }
 }

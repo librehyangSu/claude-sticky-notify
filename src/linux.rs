@@ -184,6 +184,10 @@ impl XEvent {
     fn y(&self) -> c_int {
         unsafe { *(self.0.as_ptr().cast::<u8>().add(68).cast::<c_int>()) }
     }
+    /// XButtonEvent.time (offset 56 on LP64)
+    fn time(&self) -> c_ulong {
+        self.0[7] as c_ulong
+    }
     /// XButtonEvent.button (offset 84 on LP64)
     fn button(&self) -> c_uint {
         unsafe { *(self.0.as_ptr().cast::<u8>().add(84).cast::<c_uint>()) }
@@ -217,6 +221,7 @@ dylib!(X11 ["libX11.so.6\0", "libX11.so\0"] {
     fn XNextEvent(Display, *mut XEvent) -> c_int;
     fn XConnectionNumber(Display) -> c_int;
     fn XFlush(Display) -> c_int;
+    fn XSendEvent(Display, Window, c_int, c_long, *mut XEvent) -> c_int;
     fn XFree(Ptr) -> c_int;
 });
 
@@ -614,6 +619,85 @@ impl Banner {
         }
     }
 
+    /// Reads a property of 32-bit items (returned as longs by Xlib).
+    unsafe fn longs(&self, w: Window, name: &std::ffi::CStr, kind: Atom, max: c_long) -> Vec<c_ulong> {
+        unsafe {
+            let prop = (self.x.XInternAtom)(self.dpy, name.as_ptr(), 1);
+            if prop == 0 {
+                return Vec::new();
+            }
+            let (mut ty, mut fmt, mut n, mut after, mut data) = (0, 0, 0, 0, null_mut());
+            let ok = (self.x.XGetWindowProperty)(self.dpy, w, prop, 0, max, 0, kind, &mut ty, &mut fmt, &mut n, &mut after, &mut data) == 0;
+            let mut out = Vec::new();
+            if ok && !data.is_null() {
+                if fmt == 32 {
+                    out.extend_from_slice(std::slice::from_raw_parts(data.cast::<c_ulong>(), n as usize));
+                }
+                (self.x.XFree)(data.cast());
+            }
+            out
+        }
+    }
+
+    /// A window's title (`_NET_WM_NAME`, else `WM_NAME`).
+    unsafe fn title(&self, w: Window) -> String {
+        unsafe {
+            let utf8 = (self.x.XInternAtom)(self.dpy, c"UTF8_STRING".as_ptr(), 0);
+            const XA_STRING: Atom = 31;
+            for (name, kind) in [(c"_NET_WM_NAME", utf8), (c"WM_NAME", XA_STRING)] {
+                let prop = (self.x.XInternAtom)(self.dpy, name.as_ptr(), 1);
+                if prop == 0 {
+                    continue;
+                }
+                let (mut ty, mut fmt, mut n, mut after, mut data) = (0, 0, 0, 0, null_mut());
+                let ok = (self.x.XGetWindowProperty)(self.dpy, w, prop, 0, 256, 0, kind, &mut ty, &mut fmt, &mut n, &mut after, &mut data) == 0;
+                if ok && !data.is_null() {
+                    let s = if fmt == 8 { String::from_utf8_lossy(std::slice::from_raw_parts(data, n as usize)).into_owned() } else { String::new() };
+                    (self.x.XFree)(data.cast());
+                    if !s.is_empty() {
+                        return s;
+                    }
+                }
+            }
+            String::new()
+        }
+    }
+
+    /// Brings the session's window to the front: a window managed by the window manager
+    /// whose `_NET_WM_PID` is the nearest ancestor of the hook (with several, the one whose
+    /// title names the project). Asked of the window manager with `_NET_ACTIVE_WINDOW`.
+    unsafe fn activate(&self, item: &Item, time: c_ulong) -> bool {
+        unsafe {
+            const XA_CARDINAL: Atom = 6;
+            const XA_WINDOW: Atom = 33;
+            let clients = self.longs(self.root, c"_NET_CLIENT_LIST", XA_WINDOW, 4096);
+            let owned: Vec<(Window, c_ulong)> = clients.iter().filter_map(|&w| self.longs(w as Window, c"_NET_WM_PID", XA_CARDINAL, 1).first().map(|&pid| (w as Window, pid))).collect();
+            let project = item.project.to_lowercase();
+            let pick = item.pids.iter().find_map(|&pid| {
+                let wins: Vec<Window> = owned.iter().filter(|(_, p)| *p == pid as c_ulong).map(|(w, _)| *w).collect();
+                let named = wins.iter().find(|&&w| !project.is_empty() && self.title(w).to_lowercase().contains(&project));
+                named.or(wins.first()).copied()
+            });
+            let Some(win) = pick else { return false };
+            let active = (self.x.XInternAtom)(self.dpy, c"_NET_ACTIVE_WINDOW".as_ptr(), 0);
+            // XClientMessageEvent: type, serial, send_event, display, window, message_type,
+            // format, then data.l[5]: source (2 = pager, i.e. on the user's behalf), time
+            let mut ev = XEvent([0; 24]);
+            const CLIENT_MESSAGE: c_long = 33;
+            ev.0[0] = CLIENT_MESSAGE;
+            ev.0[4] = win as c_long;
+            ev.0[5] = active as c_long;
+            ev.0[6] = 32;
+            ev.0[7] = 2;
+            ev.0[8] = time as c_long;
+            const SUBSTRUCTURE_NOTIFY: c_long = 1 << 19;
+            const SUBSTRUCTURE_REDIRECT: c_long = 1 << 20;
+            (self.x.XSendEvent)(self.dpy, self.root, 0, SUBSTRUCTURE_NOTIFY | SUBSTRUCTURE_REDIRECT, &mut ev);
+            (self.x.XFlush)(self.dpy);
+            true
+        }
+    }
+
     /// Event loop: X events and banner-socket messages on one thread (Xlib is not
     /// thread-safe), re-raising the window whenever nothing happened for a while.
     unsafe fn run(&mut self, listener: UnixListener) {
@@ -631,10 +715,14 @@ impl Banner {
                     const BUTTON_RELEASE: c_int = 5;
                     match (ev.kind(), ev.button()) {
                         (EXPOSE, _) => self.draw(),
-                        // a click removes that row's item (the "+N" line does nothing)
+                        // a click brings that row's session to the front and removes the row
+                        // (the "+N" line does nothing)
                         (BUTTON_RELEASE, 1) => {
                             let row = (ev.y().max(0) / self.row_h.max(1)) as usize;
-                            let left = self.items.remove_row(row);
+                            if let Some(item) = self.items.take_row(row) {
+                                self.activate(&item, ev.time());
+                            }
+                            let left = !self.items.is_empty();
                             self.refresh(left);
                         }
                         (BUTTON_RELEASE, 3) => quit(), // right-click clears everything

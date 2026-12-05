@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable && rustup default stable
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xcompmgr x11-utils fonts-nanum libpangocairo-1.0-0 libxrandr2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xcompmgr x11-utils xdotool xterm openbox fonts-nanum libpangocairo-1.0-0 libxrandr2
       - run: cargo build --release --locked
       - name: Show, update and dismiss the banner
         run: |
@@ -115,4 +115,28 @@ jobs:
           sleep 2
           cat notify.log
           grep -q 'my-app' notify.log || { echo "fallback notification was not sent"; exit 1; }
+          echo ok
+      - name: Click a row to bring its session's window to the front
+        run: |
+          set -eu
+          bin=$PWD/target/release/claude-sticky-notify
+          export CLAUDE_CONFIG_DIR=$(mktemp -d)
+          Xvfb :98 -screen 0 1280x600x24 & sleep 1
+          export DISPLAY=:98
+          openbox & sleep 1
+
+          # the session: a terminal whose shell runs the hook, as Claude Code's would
+          printf '{"session_id":"s1","cwd":"/home/me/focus-test"}' > hook.json
+          xterm -T session -geometry 80x20+0+200 -e sh -c "\"$bin\" done < hook.json; sleep 600" & sleep 2
+          xterm -T other -geometry 80x20+640+200 -e sleep 600 & sleep 2
+          session=$(xdotool search --name '^session$' | head -1)
+          other=$(xdotool search --name '^other$' | head -1)
+          [ "$(xdotool getactivewindow)" = "$other" ] || { echo "the other terminal should be in front"; exit 1; }
+
+          # click the banner's row (its geometry from the X server)
+          set -- $(xwininfo -root -tree | sed -n 's/.*"Claude Code".* \([0-9]*\)x[0-9]*+\([0-9]*\)+\([0-9]*\).*/\1 \2 \3/p' | head -1)
+          xdotool mousemove $(( $2 + $1 / 2 )) $(( $3 + 20 )) click 1
+          sleep 1
+          [ "$(xdotool getactivewindow)" = "$session" ] || { echo "the click did not bring the session's terminal to the front: $(xdotool getactivewindow getwindowname)"; exit 1; }
+          [ "$(pgrep -fc 'claude-sticky-notify --show' || true)" = 0 ] || { echo "the clicked row was not removed"; exit 1; }
           echo ok

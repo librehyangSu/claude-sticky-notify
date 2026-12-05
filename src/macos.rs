@@ -8,7 +8,8 @@
 use crate::items::{Item, Items, Msg};
 use crate::unix;
 use std::cell::RefCell;
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
+use std::process::{Command, Stdio};
 
 pub use crate::unix::{attach_console, os_prefers_korean};
 
@@ -376,17 +377,49 @@ unsafe fn register_view_class() -> Id {
     }
 }
 
-/// A click removes that row's item (the "+N" line does nothing).
+/// A click brings that row's session to the front and removes the row (the "+N" line
+/// does nothing).
 extern "C" fn mouse_down(_this: Id, _cmd: Sel, event: Id) {
     // window coordinates start at the bottom left; rows are counted from the top
     let p: CGPoint = unsafe { msg![CGPoint; event, "locationInWindow"] };
-    let left = UI.with(|u| {
+    let (item, left) = UI.with(|u| {
         let mut u = u.borrow_mut();
-        let Some(ui) = u.as_mut() else { return false };
+        let Some(ui) = u.as_mut() else { return (None, false) };
         let row = ((ui.height - p.y) / ROW_HEIGHT).floor().max(0.0) as usize;
-        ui.items.remove_row(row)
+        let item = ui.items.take_row(row);
+        (item, !ui.items.is_empty())
     });
+    if let Some(item) = item {
+        activate(&item);
+    }
     refresh(left);
+}
+
+/// Brings the session's app to the front: the nearest ancestor process that is a regular
+/// app (Terminal, iTerm2, VS Code, ...). It is opened through LaunchServices, as a Dock
+/// click would, because a background app may not activate another one directly.
+fn activate(item: &Item) {
+    let path = item.pids.iter().find_map(|&pid| unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let app: Id = msg![Id; class("NSRunningApplication\0"), "runningApplicationWithProcessIdentifier:", pid as i32 => i32];
+        const REGULAR: isize = 0;
+        let mut path = None;
+        if !app.is_null() && msg![isize; app, "activationPolicy"] == REGULAR {
+            let url: Id = msg![Id; app, "bundleURL"];
+            let s: Id = if url.is_null() { url } else { msg![Id; url, "path"] };
+            let c: *const c_char = if s.is_null() { std::ptr::null() } else { msg![*const c_char; s, "UTF8String"] };
+            if !c.is_null() {
+                path = Some(CStr::from_ptr(c).to_string_lossy().into_owned());
+            }
+        }
+        objc_autoreleasePoolPop(pool);
+        path
+    });
+    if let Some(path) = path {
+        let mut open = Command::new("/usr/bin/open");
+        open.arg("-a").arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        std::thread::spawn(move || open.status()); // reaped off the UI thread
+    }
 }
 
 /// Right-click clears everything.

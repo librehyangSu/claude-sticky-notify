@@ -17,6 +17,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod config;
+mod focus;
 mod install;
 mod items;
 mod json;
@@ -116,12 +117,11 @@ fn main() {
 
     let t = texts();
     let title = custom.unwrap_or_else(|| (if mode == "ask" { t.ask } else { t.done }).to_string());
-    let project = if with_project { cwd.and_then(project_name) } else { None };
-    let sub = match project {
-        Some(p) => format!("{p} · {}", t.hint),
-        None => t.hint.to_string(),
-    };
-    platform::show(items::Item { id, title, sub });
+    let project = cwd.and_then(project_name).unwrap_or_default();
+    let sub = if with_project && !project.is_empty() { format!("{project} · {}", t.hint) } else { t.hint.to_string() };
+    // where a click on the item takes you (only for hooks: by hand there is no session)
+    let pids = if hook.is_some() { focus::ancestors() } else { Vec::new() };
+    platform::show(items::Item { id, title, sub, project, pids });
 }
 
 fn print_help() {
@@ -738,13 +738,18 @@ mod platform {
                 WM_ERASEBKGND => 1,
                 WM_MOUSEACTIVATE => MA_NOACTIVATE,
                 WM_LBUTTONUP => {
-                    // a click removes that row's item (the "+N" line does nothing)
+                    // a click brings that row's session to the front and removes the row
+                    // (the "+N" line does nothing)
                     let y = ((lp >> 16) & 0xFFFF) as u16 as i16 as i32;
-                    let left = ST.with(|s| {
+                    let (item, left) = ST.with(|s| {
                         let mut s = s.borrow_mut();
                         let row = (y / s.row_h.max(1)).max(0) as usize;
-                        s.items.remove_row(row)
+                        let item = s.items.take_row(row);
+                        (item, !s.items.is_empty())
                     });
+                    if let Some(item) = item {
+                        crate::focus::activate(&item);
+                    }
                     refresh(hwnd, left);
                     0
                 }

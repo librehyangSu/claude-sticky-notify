@@ -40,7 +40,18 @@ Hooks pass `session_id`; send it by hand with
 - [ ] `echo '{"session_id":"b"}' | $BIN dismiss` removes only `b`'s row; the last one closes the banner
 - [ ] Clicking a row removes only that row; right-click closes the banner
 
-## 4. Language
+## 4. Click to focus
+
+Run the hook from a terminal, put another app in front, then click the row.
+
+- [ ] The terminal (Windows Terminal, conhost, Terminal.app, iTerm2, GNOME Terminal, ...)
+      comes to the front, restored if it was minimized
+- [ ] From the VS Code terminal: VS Code comes to the front; with several VS Code windows,
+      the one for that project (Windows and Linux, by window title)
+- [ ] Run by hand with no hook JSON, or after the terminal was closed: the click only
+      closes the row
+
+## 5. Language
 
 - [ ] `config set language ko` → next banner is Korean; `en` → English; `reset` → follows the OS
 - [ ] `auto` follows the OS: Windows display language; `LANG` / `LC_ALL` on Linux;
@@ -50,14 +61,15 @@ Hooks pass `session_id`; send it by hand with
 - [ ] A broken `claude-sticky-notify.json` (e.g. `{ broken`) still shows a banner;
       `config set` refuses to overwrite it
 
-## 5. In Claude Code
+## 6. In Claude Code
 
 - [ ] Start a new session; when Claude finishes, the done banner appears
 - [ ] A permission prompt or `AskUserQuestion` shows the ask banner
 - [ ] Sending the next prompt closes the banner (auto-close on)
 - [ ] Two sessions finish one after the other: both rows stay; answering one leaves the other
+- [ ] Clicking a row brings that session's terminal or editor to the front
 
-## 6. Uninstall
+## 7. Uninstall
 
 - [ ] `$BIN uninstall` removes our hooks only, the settings file and the binary
 
