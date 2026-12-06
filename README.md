@@ -89,6 +89,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 ## Notes
 
 - Not a background app: it runs only while a banner is shown, using about 100 KB of memory on Windows.
+- Full-screen games: the banner shows over borderless or windowed full screen only. No window can be drawn over a game in exclusive full screen, so the banner waits below it until you leave the game. To see it while playing, set the game to borderless.
 - To close banners only by clicking, run `~/.claude/bin/claude-sticky-notify install --no-auto-dismiss`.
 - The banner is drawn natively on every OS. On Linux it is an X11 window (XWayland on Wayland desktops); without an X server it falls back to desktop notifications. The Linux banner has only been tested on a virtual X server so far, not yet on real GNOME or KDE desktops.
 - To install a specific version, set `CLAUDE_STICKY_NOTIFY_VERSION` to a tag (e.g. `v0.1.0`) before the install command.
