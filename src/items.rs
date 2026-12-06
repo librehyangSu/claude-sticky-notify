@@ -1,8 +1,10 @@
 //! What a banner shows: one item per Claude Code session, newest first, and the messages
 //! that hooks send to a running banner. Shared by every platform.
 
-/// Rows shown at once; the rest are summarized as "+N".
-pub const MAX_ROWS: usize = 3;
+/// Rows shown at once by default, and at most (the `rows` setting); the rest are summarized
+/// as "+N".
+pub const DEFAULT_ROWS: usize = 3;
+pub const MAX_ROWS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -50,38 +52,52 @@ impl Msg {
     }
 }
 
-#[derive(Default, Debug)]
-pub struct Items(Vec<Item>);
+#[derive(Debug)]
+pub struct Items {
+    list: Vec<Item>,
+    rows: usize,
+}
+
+impl Default for Items {
+    fn default() -> Self {
+        Items::new(DEFAULT_ROWS)
+    }
+}
 
 impl Items {
+    /// Shows up to `rows` items as rows (1 to `MAX_ROWS`).
+    pub fn new(rows: usize) -> Self {
+        Items { list: Vec::new(), rows: rows.clamp(1, MAX_ROWS) }
+    }
+
     /// Applies a message. Returns false when nothing is left to show.
     pub fn apply(&mut self, msg: Msg) -> bool {
         match msg {
             Msg::Show(item) => {
-                self.0.retain(|i| i.id != item.id);
-                self.0.insert(0, item);
+                self.list.retain(|i| i.id != item.id);
+                self.list.insert(0, item);
             }
-            Msg::Dismiss(None) => self.0.clear(),
-            Msg::Dismiss(Some(id)) => self.0.retain(|i| i.id != id),
+            Msg::Dismiss(None) => self.list.clear(),
+            Msg::Dismiss(Some(id)) => self.list.retain(|i| i.id != id),
         }
-        !self.0.is_empty()
+        !self.list.is_empty()
     }
 
     /// Removes the item shown in `row` (a click). Returns false when nothing is left.
     pub fn remove_row(&mut self, row: usize) -> bool {
         if row < self.visible().len() {
-            self.0.remove(row);
+            self.list.remove(row);
         }
-        !self.0.is_empty()
+        !self.list.is_empty()
     }
 
     pub fn visible(&self) -> &[Item] {
-        &self.0[..self.0.len().min(MAX_ROWS)]
+        &self.list[..self.list.len().min(self.rows)]
     }
 
     /// Items not shown as rows.
     pub fn hidden(&self) -> usize {
-        self.0.len().saturating_sub(MAX_ROWS)
+        self.list.len().saturating_sub(self.rows)
     }
 
     /// The summary line under the rows, if any.
@@ -140,12 +156,26 @@ mod tests {
         for id in ["a", "b", "c", "d", "e"] {
             items.apply(Msg::Show(item(id, "done")));
         }
-        assert_eq!(items.visible().len(), MAX_ROWS);
+        assert_eq!(items.visible().len(), DEFAULT_ROWS);
         assert_eq!(items.more_label().as_deref(), Some("+2"));
         assert!(items.remove_row(1)); // "d"
         assert_eq!(items.visible().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["e", "c", "b"]);
         assert!(items.remove_row(7)); // outside the rows: nothing happens
         assert_eq!(items.hidden(), 1);
         assert!(!items.apply(Msg::Dismiss(None)));
+    }
+
+    #[test]
+    fn one_row_and_a_count() {
+        let mut items = Items::new(1);
+        for id in ["a", "b", "c"] {
+            items.apply(Msg::Show(item(id, "done")));
+        }
+        assert_eq!(items.visible().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["c"]);
+        assert_eq!(items.more_label().as_deref(), Some("+2"));
+        assert!(items.remove_row(0)); // the next one moves up
+        assert_eq!(items.visible()[0].id, "b");
+        assert_eq!(Items::new(0).rows, 1);
+        assert_eq!(Items::new(9).rows, MAX_ROWS);
     }
 }

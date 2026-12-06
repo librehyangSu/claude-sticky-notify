@@ -37,6 +37,7 @@ Hooks pass `session_id`; send it by hand with
 - [ ] Sessions `a` then `b`: one banner, two rows, `b` on top
 - [ ] `ask` for `a` updates `a`'s row in place (no third row)
 - [ ] Five sessions: three rows and a "+2" line
+- [ ] `config set rows 1`: one row and a "+4" line; `rows 5`: five rows
 - [ ] `echo '{"session_id":"b"}' | $BIN dismiss` removes only `b`'s row; the last one closes the banner
 - [ ] Clicking a row removes only that row; right-click closes the banner
 
