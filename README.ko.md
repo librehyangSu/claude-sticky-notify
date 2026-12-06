@@ -6,11 +6,12 @@
 
 **확인할 때까지 화면에 떠 있는 Claude Code 알림**
 
-![작업이 종료됐습니다](docs/screenshot-ko.png)
-![질문에 응답해주세요](docs/screenshot-ask-ko.png)
+![Claude Code 작업 완료 알림 배너: "작업이 종료됐습니다", 기본 clay 테마](docs/screenshot-ko.png)
+![Claude Code 응답 대기 알림 배너: "질문에 응답해주세요", dark 테마](docs/screenshot-ask-ko.png)
 
-Claude Code가 작업을 마치거나 답을 기다리면 화면 위쪽에 배너를 띄웁니다.
+Claude Code가 작업을 마치거나 답을 기다리면(권한 요청, 질문) 화면 위쪽에 항상 위에 뜨는 배너를 띄웁니다.
 몇 초 뒤 사라지는 OS 알림과 달리, 직접 닫기 전까지 그대로 남아 있습니다.
+Windows, macOS, Linux에서 의존성 없는 작은 실행 파일 하나로 동작합니다.
 
 | | OS 알림 | claude-sticky-notify |
 |---|---|---|
@@ -21,6 +22,16 @@ Claude Code가 작업을 마치거나 답을 기다리면 화면 위쪽에 배�
 Claude Code 세션마다 한 줄씩 쌓이므로, 여러 프로젝트가 차례로 끝나도 놓치지 않습니다.
 각 줄은 클릭하거나 그 세션에 다시 입력하면 닫히고, 우클릭하면 모두 닫힙니다.
 배너는 끌어서 옮길 수 있고, 다음 배너도 옮겨 둔 자리에 뜹니다.
+
+## 동작 방식
+
+[Claude Code 훅(hooks)](https://code.claude.com/docs/en/hooks)으로 동작합니다.
+
+| Claude Code 이벤트 | 배너 |
+|---|---|
+| `Stop` (작업 완료) | 그 세션에 **작업이 종료됐습니다** 줄 |
+| `Notification` (권한 요청, 입력 대기, elicitation 대화상자), `AskUserQuestion`의 `PreToolUse` | **질문에 응답해주세요** 줄 |
+| `UserPromptSubmit`, `AskUserQuestion`의 `PostToolUse` | 그 세션의 줄이 닫힘 |
 
 ## 설치
 
@@ -78,6 +89,21 @@ claude-sticky-notify install
 - 클릭으로만 닫히게 하려면 `~/.claude/bin/claude-sticky-notify install --no-auto-dismiss`를 실행하세요.
 - 모든 OS에서 배너를 직접 그립니다. Linux는 X11 창으로 그리며(Wayland 데스크톱은 XWayland 사용), X 서버가 없으면 데스크톱 알림으로 대신 표시합니다. Linux 배너는 아직 가상 X 서버에서만 테스트했고, 실제 GNOME·KDE 데스크톱에서는 테스트하지 않았습니다.
 - 특정 버전을 설치하려면 설치 명령 전에 환경 변수 `CLAUDE_STICKY_NOTIFY_VERSION`에 태그(예: `v0.1.0`)를 지정하세요.
+
+## 자주 묻는 질문
+
+### Claude Code 작업이 끝나면 알림을 받으려면?
+
+위의 설치 명령 하나만 실행하세요. `~/.claude/settings.json`에 훅이 등록되고,
+이후 새 Claude Code 세션은 작업을 마치거나 답을 기다릴 때 배너를 띄웁니다.
+
+### Claude Code 세션 여러 개를 동시에 써도 되나요?
+
+됩니다. 세션마다 프로젝트 폴더 이름이 붙은 줄이 따로 생기므로, 서로 덮어쓰지 않습니다.
+
+### 포커스를 뺏거나 백그라운드에서 계속 실행되나요?
+
+아니요. 배너는 키보드 포커스를 가져가지 않고, 배너가 떠 있는 동안만 실행됩니다.
 
 ## 개발
 
