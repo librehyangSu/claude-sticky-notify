@@ -207,6 +207,7 @@ const FOOTER_HEIGHT: f64 = 24.0;
 const PAD_LEFT: f64 = 18.0;
 const GAP_ICON: f64 = 8.0;
 const GAP_SUB: f64 = 14.0;
+const GAP_HINT: f64 = 24.0;
 const PAD_RIGHT: f64 = 20.0;
 const TOP_MARGIN: f64 = 10.0;
 const RADIUS: f64 = 10.0;
@@ -231,6 +232,9 @@ struct Ui {
     a_sub: Id,
     icon: Id,
     s_icon: CGSize,
+    /// "dismiss", at the right end of every row
+    hint: Id,
+    s_hint: CGSize,
     items: Items,
     rows: Vec<Row>,
     /// "+N" when more items than rows (null otherwise)
@@ -294,6 +298,8 @@ unsafe fn run(items: Items) {
 
         let icon = nsstring(ICON);
         let a_icon = attrs(f_icon, srgb(pal.icon));
+        let a_sub = attrs(f_sub, srgb(pal.fg_dim));
+        let hint = nsstring(crate::texts().hint);
         let ui = Ui {
             panel,
             view,
@@ -302,9 +308,11 @@ unsafe fn run(items: Items) {
             line: srgb(pal.line),
             a_icon,
             a_title: attrs(f_title, srgb(pal.fg)),
-            a_sub: attrs(f_sub, srgb(pal.fg_dim)),
+            a_sub,
             icon,
             s_icon: text_size(icon, a_icon),
+            hint,
+            s_hint: text_size(hint, a_sub),
             items,
             rows: Vec::new(),
             more: std::ptr::null_mut(),
@@ -345,7 +353,7 @@ unsafe fn relayout() {
                 let s_title = text_size(title, ui.a_title);
                 let s_sub = if item.sub.is_empty() { CGSize::default() } else { text_size(sub, ui.a_sub) };
                 let sub_w = if item.sub.is_empty() { 0.0 } else { GAP_SUB + s_sub.width };
-                width = width.max(PAD_LEFT + ui.s_icon.width + GAP_ICON + s_title.width + sub_w + PAD_RIGHT);
+                width = width.max(PAD_LEFT + ui.s_icon.width + GAP_ICON + s_title.width + sub_w + GAP_HINT + ui.s_hint.width + PAD_RIGHT);
                 ui.rows.push(Row { title, sub, s_title, s_sub });
             }
             match ui.items.more_label() {
@@ -545,6 +553,7 @@ extern "C" fn draw_rect(_this: Id, _cmd: Sel, _dirty: CGRect) {
                 if row.s_sub.width > 0.0 {
                     draw(row.sub, ui.a_sub, row.s_sub, text_x + row.s_title.width + GAP_SUB, y0, ROW_HEIGHT);
                 }
+                draw(ui.hint, ui.a_sub, ui.s_hint, ui.width - PAD_RIGHT - ui.s_hint.width, y0, ROW_HEIGHT);
             }
             if !ui.more.is_null() {
                 divider(FOOTER_HEIGHT - 1.0);

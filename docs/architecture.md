@@ -14,7 +14,7 @@
 2. A hook runs `claude-sticky-notify done|ask|dismiss` with JSON on stdin (`session_id`, `cwd`,
    `transcript_path`, and `prompt` for `UserPromptSubmit`). The item id is the `session_id`;
    the row shows the project name from `cwd` and the session title, read from the end of the
-   transcript (`title.rs`; an undocumented format, so a missing title just shows the hint).
+   transcript (`title.rs`; an undocumented format, so a row may show no title).
 3. If a banner is already up, the hook process sends it the message and exits. Otherwise it
    starts a detached `--show <payload>` child with no inherited pipes and exits at once.
 4. The banner process keeps the items (newest first, three rows and a "+N" line), redraws on

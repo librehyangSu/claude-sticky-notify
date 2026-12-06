@@ -36,8 +36,8 @@ struct Texts {
     hint: &'static str,
 }
 
-const EN: Texts = Texts { done: "Task complete", ask: "Waiting for your response", hint: "click to dismiss" };
-const KO: Texts = Texts { done: "작업이 종료됐습니다", ask: "질문에 응답해주세요", hint: "클릭하여 닫기" };
+const EN: Texts = Texts { done: "Task complete", ask: "Waiting for your response", hint: "dismiss" };
+const KO: Texts = Texts { done: "작업이 종료됐습니다", ask: "질문에 응답해주세요", hint: "닫기" };
 
 /// `language` setting first, then the OS language.
 fn texts() -> &'static Texts {
@@ -125,14 +125,9 @@ fn main() {
     let t = texts();
     let title = custom.unwrap_or_else(|| (if mode == "ask" { t.ask } else { t.done }).to_string());
     let project = if with_project { cwd.and_then(project_name) } else { None };
-    // the session's title tells apart sessions in one project; it replaces the hint
+    // the session's title tells apart sessions in one project
     let session = field("transcript_path").and_then(title::session_title);
-    let sub = match (project, session) {
-        (Some(p), Some(s)) => format!("{p} · {s}"),
-        (Some(p), None) => format!("{p} · {}", t.hint),
-        (None, Some(s)) => s,
-        (None, None) => t.hint.to_string(),
-    };
+    let sub = [project, session].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     platform::show(items::Item { id, title, sub });
 }
 
@@ -458,6 +453,9 @@ mod platform {
         rows: Vec<Row>,
         /// "+N" when more items than rows
         more: Vec<u16>,
+        /// "dismiss", at the right end of every row
+        hint: Vec<u16>,
+        w_hint: i32,
         dpi: u32,
         f_icon: HANDLE,
         f_title: HANDLE,
@@ -703,7 +701,8 @@ mod platform {
                 let mut s = s.borrow_mut();
                 let visible = s.items.visible().to_vec();
                 let more = s.items.more_label();
-                let faces = (visible.iter().any(|i| wants_cjk_font(&i.title)), visible.iter().any(|i| wants_cjk_font(&i.sub)));
+                let hint = crate::texts().hint;
+                let faces = (visible.iter().any(|i| wants_cjk_font(&i.title)), wants_cjk_font(hint) || visible.iter().any(|i| wants_cjk_font(&i.sub)));
                 if s.dpi != dx || s.faces != Some(faces) {
                     for f in [s.f_icon, s.f_title, s.f_sub] {
                         if !f.is_null() {
@@ -720,6 +719,8 @@ mod platform {
                 let dc = GetDC(hwnd);
                 let icon: Vec<u16> = ICON.encode_utf16().collect();
                 s.w_icon = text_width(dc, s.f_icon, &icon);
+                s.hint = hint.encode_utf16().collect();
+                s.w_hint = text_width(dc, s.f_sub, &s.hint);
                 let mut w = 0;
                 let mut rows = Vec::with_capacity(visible.len());
                 for item in &visible {
@@ -728,7 +729,7 @@ mod platform {
                     let w_title = text_width(dc, s.f_title, &title);
                     let w_sub = if sub.is_empty() { 0 } else { text_width(dc, s.f_sub, &sub) };
                     let gap_sub = if w_sub > 0 { sc(14) } else { 0 };
-                    w = w.max(sc(18) + s.w_icon + sc(8) + w_title + gap_sub + w_sub + sc(20));
+                    w = w.max(sc(18) + s.w_icon + sc(8) + w_title + gap_sub + w_sub + sc(24) + s.w_hint + sc(20));
                     rows.push(Row { title, sub, w_title });
                 }
                 ReleaseDC(hwnd, dc);
@@ -793,6 +794,11 @@ mod platform {
                         let mut r = RECT { left: x, top, right: rc.right, bottom };
                         DrawTextW(dc, row.sub.as_ptr(), row.sub.len() as i32, &mut r, fmt);
                     }
+                    SelectObject(dc, s.f_sub);
+                    SetTextColor(dc, rgb(pal().fg_dim));
+                    let right = rc.right - sc(20);
+                    let mut r = RECT { left: right - s.w_hint, top, right, bottom };
+                    DrawTextW(dc, s.hint.as_ptr(), s.hint.len() as i32, &mut r, fmt);
                 }
                 if !s.more.is_empty() {
                     let top = s.rows.len() as i32 * s.row_h;

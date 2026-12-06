@@ -346,6 +346,8 @@ struct Banner {
     rows: Vec<(Text, Text)>,
     /// "+N" when more items than rows
     more: Text,
+    /// "dismiss", at the right end of every row
+    hint: Text,
     items: Items,
     shown: usize,
     has_more: bool,
@@ -446,6 +448,7 @@ impl Banner {
             let icon = text(c"Sans", 17.0);
             let rows = (0..MAX_ROWS).map(|_| (text(c"Sans Bold", 15.0), text(c"Sans", 12.0))).collect();
             let more = text(c"Sans", 12.0);
+            let hint = text(c"Sans", 12.0);
 
             Some(Banner {
                 xrandr: Xrandr::load(),
@@ -464,6 +467,7 @@ impl Banner {
                 icon,
                 rows,
                 more,
+                hint,
                 items: Items::default(),
                 shown: 0,
                 has_more: false,
@@ -499,6 +503,9 @@ impl Banner {
             let mut icon = self.icon;
             self.set_text(&mut icon, ICON);
             self.icon = icon;
+            let mut hint = self.hint;
+            self.set_text(&mut hint, crate::texts().hint);
+            self.hint = hint;
             let text_x = self.sc(18.0) + self.icon.w + self.sc(8.0);
             let mut rows = std::mem::take(&mut self.rows);
             let mut w = 0;
@@ -509,7 +516,7 @@ impl Banner {
                     sub.w = 0;
                 }
                 let sub_w = if sub.w > 0 { self.sc(14.0) + sub.w } else { 0 };
-                w = w.max(text_x + title.w + sub_w + self.sc(20.0));
+                w = w.max(text_x + title.w + sub_w + self.sc(24.0) + self.hint.w + self.sc(20.0));
             }
             self.rows = rows;
             self.shown = self.items.visible().len();
@@ -693,6 +700,7 @@ impl Banner {
                 if sub.w > 0 {
                     put(sub, pal.fg_dim, text_x + title.w + self.sc(14.0), y0, self.row_h);
                 }
+                put(&self.hint, pal.fg_dim, self.w - self.sc(20.0) - self.hint.w, y0, self.row_h);
             }
             if self.has_more {
                 let y0 = self.row_h * self.shown as i32;
