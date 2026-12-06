@@ -22,6 +22,7 @@ mod items;
 mod json;
 mod place;
 mod theme;
+mod title;
 
 use std::io::{IsTerminal, Read};
 use std::time::Duration;
@@ -124,9 +125,13 @@ fn main() {
     let t = texts();
     let title = custom.unwrap_or_else(|| (if mode == "ask" { t.ask } else { t.done }).to_string());
     let project = if with_project { cwd.and_then(project_name) } else { None };
-    let sub = match project {
-        Some(p) => format!("{p} · {}", t.hint),
-        None => t.hint.to_string(),
+    // the session's title tells apart sessions in one project; it replaces the hint
+    let session = field("transcript_path").and_then(title::session_title);
+    let sub = match (project, session) {
+        (Some(p), Some(s)) => format!("{p} · {s}"),
+        (Some(p), None) => format!("{p} · {}", t.hint),
+        (None, Some(s)) => s,
+        (None, None) => t.hint.to_string(),
     };
     platform::show(items::Item { id, title, sub });
 }
