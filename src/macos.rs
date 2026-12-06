@@ -235,6 +235,8 @@ struct Ui {
     /// "dismiss", at the right end of every row
     hint: Id,
     s_hint: CGSize,
+    /// where every row's sub starts, so subs line up in one column
+    x_sub: f64,
     items: Items,
     rows: Vec<Row>,
     /// "+N" when more items than rows (null otherwise)
@@ -313,6 +315,7 @@ unsafe fn run(items: Items) {
             s_icon: text_size(icon, a_icon),
             hint,
             s_hint: text_size(hint, a_sub),
+            x_sub: 0.0,
             items,
             rows: Vec::new(),
             more: std::ptr::null_mut(),
@@ -346,16 +349,20 @@ unsafe fn relayout() {
                 release(row.sub);
             }
             release(ui.more);
-            let mut width: f64 = 0.0;
+            let (mut max_title, mut max_sub) = (0.0f64, 0.0f64);
             for item in ui.items.visible() {
                 let title = nsstring(&item.title);
                 let sub = nsstring(&item.sub);
                 let s_title = text_size(title, ui.a_title);
                 let s_sub = if item.sub.is_empty() { CGSize::default() } else { text_size(sub, ui.a_sub) };
-                let sub_w = if item.sub.is_empty() { 0.0 } else { GAP_SUB + s_sub.width };
-                width = width.max(PAD_LEFT + ui.s_icon.width + GAP_ICON + s_title.width + sub_w + GAP_HINT + ui.s_hint.width + PAD_RIGHT);
+                max_title = max_title.max(s_title.width);
+                max_sub = max_sub.max(s_sub.width);
                 ui.rows.push(Row { title, sub, s_title, s_sub });
             }
+            // three columns: icon and title, project and session, hint
+            ui.x_sub = PAD_LEFT + ui.s_icon.width + GAP_ICON + max_title + GAP_SUB;
+            let sub_w = if max_sub > 0.0 { GAP_SUB + max_sub } else { 0.0 };
+            let width = PAD_LEFT + ui.s_icon.width + GAP_ICON + max_title + sub_w + GAP_HINT + ui.s_hint.width + PAD_RIGHT;
             match ui.items.more_label() {
                 Some(label) => {
                     ui.more = nsstring(&label);
@@ -551,7 +558,7 @@ extern "C" fn draw_rect(_this: Id, _cmd: Sel, _dirty: CGRect) {
                 draw(ui.icon, ui.a_icon, ui.s_icon, PAD_LEFT, y0, ROW_HEIGHT);
                 draw(row.title, ui.a_title, row.s_title, text_x, y0, ROW_HEIGHT);
                 if row.s_sub.width > 0.0 {
-                    draw(row.sub, ui.a_sub, row.s_sub, text_x + row.s_title.width + GAP_SUB, y0, ROW_HEIGHT);
+                    draw(row.sub, ui.a_sub, row.s_sub, ui.x_sub, y0, ROW_HEIGHT);
                 }
                 draw(ui.hint, ui.a_sub, ui.s_hint, ui.width - PAD_RIGHT - ui.s_hint.width, y0, ROW_HEIGHT);
             }

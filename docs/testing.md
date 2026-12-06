@@ -36,7 +36,8 @@ Hooks pass `session_id`; send it by hand with
 
 - [ ] Sessions `a` then `b`: one banner, two rows, `b` on top
 - [ ] In Claude Code, two sessions in one project show their session titles (renamed ones too),
-      as `project · title`, with `dismiss` at the right end of each row
+      as `project · title`, with `dismiss` at the right end of each row; titles, subs and hints
+      line up in three columns
 - [ ] `ask` for `a` updates `a`'s row in place (no third row)
 - [ ] Five sessions: three rows and a "+2" line
 - [ ] `echo '{"session_id":"b"}' | $BIN dismiss` removes only `b`'s row; the last one closes the banner
