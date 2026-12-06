@@ -35,7 +35,7 @@ pub fn run_overlay(payload: &str) {
     if !unix::listen(on_message) && unix::send(&msg) {
         return;
     }
-    let mut items = Items::default();
+    let mut items = Items::new(crate::config::rows());
     if items.apply(msg) {
         unsafe { run(items) }
     }

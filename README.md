@@ -6,11 +6,13 @@
 
 **A Claude Code notification that stays on screen until you check it**
 
-![Task complete](docs/screenshot-en.png)
-![Waiting for your response](docs/screenshot-ask-en.png)
+![Claude Code notification banner on Windows: "Task complete" for my-project, in the default clay theme](docs/screenshot-en.png)
+![Claude Code notification banner in the dark theme: "Waiting for your response" for my-project](docs/screenshot-ask-en.png)
 
-When Claude Code finishes or needs your answer, a banner appears at the top of the screen.
+When Claude Code finishes a task or needs your answer (a permission prompt or a question),
+an always-on-top banner appears at the top of the screen.
 Unlike OS notifications that fade after a few seconds, it stays until you close it.
+It runs on Windows, macOS and Linux as one small binary with no dependencies.
 
 | | OS notification | claude-sticky-notify |
 |---|---|---|
@@ -21,6 +23,16 @@ Unlike OS notifications that fade after a few seconds, it stays until you close 
 Each Claude Code session gets its own row, labeled with its project and session title, so when
 several sessions finish one after another, none of them is lost. A row closes when you click it or type in that session again;
 right-click clears them all. Drag the banner to move it; later banners open where you left it.
+
+## How it works
+
+claude-sticky-notify is driven by [Claude Code hooks](https://code.claude.com/docs/en/hooks):
+
+| Claude Code event | Banner |
+|---|---|
+| `Stop` (the task is done) | **Task complete** row for that session |
+| `Notification` (permission prompt, idle prompt, elicitation dialog), `PreToolUse` for `AskUserQuestion` | **Waiting for your response** row |
+| `UserPromptSubmit`, `PostToolUse` for `AskUserQuestion` | That session's row closes |
 
 ## Install
 
@@ -60,6 +72,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 ```sh
 ~/.claude/bin/claude-sticky-notify config set language en   # auto (default) | en | ko
 ~/.claude/bin/claude-sticky-notify config set theme auto     # clay (default) | auto | light | dark
+~/.claude/bin/claude-sticky-notify config set rows 1         # 1 to 5 (default 3)
 ~/.claude/bin/claude-sticky-notify config set opacity 0.8   # 0.3 to 1 (default, opaque)
 ~/.claude/bin/claude-sticky-notify config reset position    # back to the top center
 ~/.claude/bin/claude-sticky-notify config                   # show current settings
@@ -68,6 +81,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 
 - `language`: banner language. `auto` follows the OS display language (`LANG` and friends on macOS and Linux).
 - `theme`: banner colors. `clay` is Claude's color; `light` and `dark` are neutral with only the ✻ mark in clay; `auto` follows the OS light/dark mode (on Linux, GNOME's `color-scheme` or `GTK_THEME`). `light` and `dark` keep text at WCAG AA contrast (4.5:1 or more).
+- `rows`: how many sessions show as rows; the rest are counted on a "+N" line.
 - `opacity`: how see-through the banner is. On Linux it needs a compositing window manager; without one the banner stays opaque.
 - `position`: where the banner opens. Dragging the banner sets it; `auto` is the top center of the screen with the mouse pointer.
 - Settings live in `~/.claude/claude-sticky-notify.json` and apply from the next banner.
@@ -78,6 +92,21 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 - To close banners only by clicking, run `~/.claude/bin/claude-sticky-notify install --no-auto-dismiss`.
 - The banner is drawn natively on every OS. On Linux it is an X11 window (XWayland on Wayland desktops); without an X server it falls back to desktop notifications. The Linux banner has only been tested on a virtual X server so far, not yet on real GNOME or KDE desktops.
 - To install a specific version, set `CLAUDE_STICKY_NOTIFY_VERSION` to a tag (e.g. `v0.1.0`) before the install command.
+
+## FAQ
+
+### How do I get a notification when Claude Code finishes?
+
+Run one of the install commands above. It adds the hooks to `~/.claude/settings.json`,
+and every new Claude Code session then shows a banner when it finishes or waits for you.
+
+### Does it work with several Claude Code sessions at once?
+
+Yes. Each session gets its own row, labeled with its project and session title, so parallel sessions never overwrite each other.
+
+### Does it steal focus or keep running in the background?
+
+No. The banner never takes keyboard focus, and the program runs only while a banner is shown.
 
 ## Development
 

@@ -593,6 +593,7 @@ mod platform {
                 return; // two hooks ran at once
             }
             let Some(msg) = Msg::decode(payload) else { return };
+            ST.with(|s| s.borrow_mut().items = crate::items::Items::new(crate::config::rows()));
             if !ST.with(|s| s.borrow_mut().items.apply(msg)) {
                 return;
             }
