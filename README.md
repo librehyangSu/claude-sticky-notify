@@ -55,7 +55,12 @@ cargo install --git https://github.com/librehyangSu/claude-sticky-notify
 claude-sticky-notify install
 ```
 
-The hooks are added to `~/.claude/settings.json` and take effect in new Claude Code sessions.
+The hooks are added to `~/.claude/settings.json` and take effect right away, in open sessions too.
+
+**Update**
+
+Run the same install command again. It replaces the binary with the latest release and keeps your settings.
+Pass `--no-auto-dismiss` again if you used it. With cargo, add `--force` to `cargo install`.
 
 **Uninstall**
 
@@ -98,7 +103,7 @@ The hooks are added to `~/.claude/settings.json` and take effect in new Claude C
 ### How do I get a notification when Claude Code finishes?
 
 Run one of the install commands above. It adds the hooks to `~/.claude/settings.json`,
-and every new Claude Code session then shows a banner when it finishes or waits for you.
+and from then on every Claude Code session shows a banner when it finishes or waits for you.
 
 ### Does it work with several Claude Code sessions at once?
 

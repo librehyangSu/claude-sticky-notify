@@ -139,8 +139,6 @@ pub fn install(auto_dismiss: bool) -> Result<(), String> {
     println!("claude-sticky-notify installed");
     println!("  binary:      {}", exe.display());
     println!("  hooks added: {}", settings.display());
-    println!("  auto-close:  {}", if auto_dismiss { "on (when you send a prompt or answer a question)" } else { "off (click to close)" });
-    println!("  Takes effect in new Claude Code sessions.");
     Ok(())
 }
 
