@@ -345,6 +345,10 @@ mod platform {
     unsafe extern "system" {
         fn GetDpiForMonitor(m: HANDLE, kind: u32, x: *mut u32, y: *mut u32) -> i32;
     }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHQueryUserNotificationState(state: *mut i32) -> i32;
+    }
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleW(name: *const u16) -> HANDLE;
@@ -397,6 +401,7 @@ mod platform {
     const DT_NOPREFIX: u32 = 0x800;
     const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_ROUND: u32 = 2;
@@ -433,6 +438,31 @@ mod platform {
     }
     fn hwnd_topmost() -> HWND {
         -1isize as HWND
+    }
+
+    /// The game in front while one runs in exclusive full screen (its screen flickers on
+    /// Alt+Tab). Raising any window over it throws the game out of full screen, so the banner
+    /// waits below it. Borderless full-screen windows are not affected and keep it on top.
+    unsafe fn exclusive_fullscreen() -> Option<HWND> {
+        unsafe {
+            let mut state = 0;
+            if SHQueryUserNotificationState(&mut state) < 0 || state != QUNS_RUNNING_D3D_FULL_SCREEN {
+                return None;
+            }
+            let fg = GetForegroundWindow();
+            (!fg.is_null()).then_some(fg)
+        }
+    }
+
+    /// Puts the banner above other topmost windows, or just below a game in exclusive full screen.
+    unsafe fn restack(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) {
+        unsafe {
+            let full = exclusive_fullscreen();
+            let behind = ST.with(|s| std::mem::replace(&mut s.borrow_mut().behind, full.is_some()));
+            // once below, leave the z-order alone: every change pokes the game
+            let flags = if full.is_some() && behind { flags | SWP_NOZORDER } else { flags };
+            SetWindowPos(hwnd, full.unwrap_or(hwnd_topmost()), x, y, w, h, flags | SWP_NOACTIVATE);
+        }
     }
     fn class_name() -> Vec<u16> {
         wide("ClaudeStickyNotify")
@@ -472,6 +502,8 @@ mod platform {
         /// Dragged during this banner's life: stay on the monitor it was dragged to.
         dragged: bool,
         drag: Option<Drag>,
+        /// Kept below a game in exclusive full screen (see `exclusive_fullscreen`).
+        behind: bool,
     }
 
     /// A press on the banner: becomes a drag once the pointer moves far enough.
@@ -743,7 +775,7 @@ mod platform {
 
             let (x, y) = crate::place::place(area(&mi.rcWork), w as f64, h as f64, ST.with(|s| s.borrow().pos), sc(14) as f64);
             let (x, y) = (x as i32, y as i32);
-            SetWindowPos(hwnd, hwnd_topmost(), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            restack(hwnd, x, y, w, h, SWP_SHOWWINDOW);
             if round {
                 // no DWM rounded corners (Windows 10)
                 let r = sc(16);
@@ -931,7 +963,7 @@ mod platform {
                 }
                 WM_TIMER if wp == TOPMOST_TIMER => {
                     // re-assert topmost now and then, so other topmost windows do not cover it
-                    SetWindowPos(hwnd, hwnd_topmost(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    restack(hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
                     0
                 }
                 WM_TIMER if wp == TRIM_TIMER => {

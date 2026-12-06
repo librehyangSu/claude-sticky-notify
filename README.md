@@ -108,6 +108,11 @@ Yes. Each session gets its own row, labeled with its project and session title, 
 
 No. The banner never takes keyboard focus, and the program runs only while a banner is shown.
 
+### Does it show over full-screen games?
+
+Over games in borderless or windowed full screen, yes. A game in exclusive full screen (the screen flickers on Alt+Tab)
+would be thrown out of full screen by any window on top, so on Windows the banner waits below it and comes back when you leave the game.
+
 ## Development
 
 ```sh

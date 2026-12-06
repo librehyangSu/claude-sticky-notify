@@ -28,6 +28,10 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - [ ] A second `done` while a banner is up updates it instead of opening another
 - [ ] The banner never takes keyboard focus away from the app you are typing in
 - [ ] It appears on the screen you are using (Windows: the active window's; macOS: the mouse pointer's)
+- [ ] Windows: over a game in borderless full screen, the banner shows on top and the game keeps running
+- [ ] Windows: a game in exclusive full screen (the screen flickers on Alt+Tab) is never thrown out of
+      full screen by the banner, also when a session finishes meanwhile; after Alt+Tab the banner
+      is on top again within 3 s
 
 ## 3. Sessions
 

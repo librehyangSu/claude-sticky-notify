@@ -45,6 +45,71 @@ jobs:
           cargo "+$msrv" build --locked --all-targets
           cargo "+$msrv" test --locked
 
+  # Runs the real banner on a Windows desktop over a borderless full-screen window, like a game
+  # in borderless mode: the banner stays on top and never takes the front from it. (Exclusive
+  # full screen, where the banner waits below the game, needs a GPU: see docs/testing.md.)
+  windows-banner:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: cargo build --release --locked
+      - name: Stay on top of a borderless full-screen window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = "$PWD\target\release\claude-sticky-notify.exe"
+          $env:CLAUDE_CONFIG_DIR = (New-Item -ItemType Directory "$env:RUNNER_TEMP\csn").FullName
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int l, t, r, b; }
+            [StructLayout(LayoutKind.Sequential)] public struct Pt { public int x, y; }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, IntPtr n);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+            [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Pt p);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, int flags, IntPtr extra);
+            [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int s);
+          }
+          '@
+          function Wait-Events($ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 } }
+          function Get-Banner { $h = [W]::FindWindow('ClaudeStickyNotify', [IntPtr]::Zero); $r = New-Object W+Rect; [void][W]::GetWindowRect($h, [ref]$r); $h, $r }
+          function Test-OnTop($want, $what) {
+            $h, $r = Get-Banner
+            $p = New-Object W+Pt; $p.x = [int](($r.l + $r.r) / 2); $p.y = [int](($r.t + $r.b) / 2)
+            if (([W]::WindowFromPoint($p) -eq $h) -ne $want) { throw "banner on top should be ${want}: $what" }
+            "ok: $what"
+          }
+
+          '{"session_id":"a","cwd":"C:/work/a"}' | & $bin done; Wait-Events 1500
+          Test-OnTop $true 'the banner shows'
+
+          $h, $r = Get-Banner
+          $form = New-Object Windows.Forms.Form
+          $form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'; $form.BackColor = 'Black'
+          $form.Bounds = [Windows.Forms.Screen]::FromPoint((New-Object Drawing.Point $r.l, $r.t)).Bounds
+          $form.Add_Deactivate({ $script:lost++ })
+          $form.Show(); Wait-Events 300
+          # a background process may not take the front; a synthetic Alt press lets it
+          foreach ($try in 1..5) {
+            if ([W]::GetForegroundWindow() -eq $form.Handle) { break }
+            [W]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); [W]::keybd_event(0x12, 0, 2, [IntPtr]::Zero)
+            [void][W]::SetForegroundWindow($form.Handle); Wait-Events 300
+          }
+          $lost = 0
+          if ([W]::GetForegroundWindow() -ne $form.Handle) { throw 'the full-screen window did not come to the front' }
+          $state = 0; [void][W]::SHQueryUserNotificationState([ref]$state); "notification state: $state (3 = exclusive full screen)"
+          Wait-Events 7000
+          Test-OnTop $true 'the banner stays on top (two topmost timer ticks)'
+          '{"session_id":"b","cwd":"C:/work/b"}' | & $bin ask; Wait-Events 1500
+          Test-OnTop $true 'a new notification shows on top too'
+          if ($lost) { throw "the full-screen window lost the front $lost time(s)" }
+          $form.Close(); & $bin dismiss
+
   # Runs the real banner on a macOS desktop: it must start, keep one row per session, close
   # when the last session is answered or on `dismiss`, and never keep the hook waiting.
   macos-banner:
