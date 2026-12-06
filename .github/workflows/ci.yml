@@ -111,7 +111,8 @@ jobs:
             start=$(date +%s)
             out=$(echo '{"session_id":"a","cwd":"/home/me/a"}' | "$bin" done)   # would block if the banner held the pipe
             [ $(( $(date +%s) - start )) -lt 3 ] || { echo "hook did not return at once"; exit 1; }
-            sleep 1
+            # the first banner on a fresh runner can take a few seconds (cold font cache)
+            for _ in $(seq 50); do [ -n "$(height)" ] && break; sleep 0.1; done
             expect 1 42 "banner is not running"
             hook ask a;     expect 1 42 "same session updates its row"
             hook ask b;     expect 1 84 "a second session adds a row"
