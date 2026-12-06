@@ -174,9 +174,15 @@ jobs:
           banners() { pgrep -f "claude-sticky-notify --show" | wc -l | tr -d ' '; }
           height() { xwininfo -root -tree | sed -n 's/.*"Claude Code".* [0-9]*x\([0-9]*\)+.*/\1/p' | head -1; }
           hook() { echo "{\"session_id\":\"$2\",\"cwd\":\"/home/me/$2\"}" | "$bin" "$1"; sleep 1; }
-          expect() { # $1 banners, $2 height, $3 what
+          # $1 banners, $2 height, $3 what. Waits up to 5 s: the window is created at 1x1 and gets
+          # its size only once its fonts are loaded, which can take a while on a fresh runner.
+          expect() {
+            for _ in $(seq 50); do
+              [ "$(banners)" = "$1" ] && { [ "$1" = 0 ] || [ "$(height)" = "$2" ]; } && return 0
+              sleep 0.1
+            done
             [ "$(banners)" = "$1" ] || { echo "expected $1 banner(s): $3"; exit 1; }
-            [ "$1" = 0 ] || [ "$(height)" = "$2" ] || { echo "expected height $2, got $(height): $3"; exit 1; }
+            echo "expected height $2, got $(height): $3"; exit 1
           }
           Xvfb :99 -screen 0 1280x400x24 & sleep 1
           export DISPLAY=:99
@@ -185,8 +191,6 @@ jobs:
             start=$(date +%s)
             out=$(echo '{"session_id":"a","cwd":"/home/me/a"}' | "$bin" done)   # would block if the banner held the pipe
             [ $(( $(date +%s) - start )) -lt 3 ] || { echo "hook did not return at once"; exit 1; }
-            # the first banner on a fresh runner can take a few seconds (cold font cache)
-            for _ in $(seq 50); do [ -n "$(height)" ] && break; sleep 0.1; done
             expect 1 42 "banner is not running"
             hook ask a;     expect 1 42 "same session updates its row"
             hook ask b;     expect 1 84 "a second session adds a row"
