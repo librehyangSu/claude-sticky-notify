@@ -456,8 +456,6 @@ mod platform {
         /// "dismiss", at the right end of every row
         hint: Vec<u16>,
         w_hint: i32,
-        /// where every row's sub starts, so subs line up in one column
-        x_sub: i32,
         dpi: u32,
         f_icon: HANDLE,
         f_title: HANDLE,
@@ -723,23 +721,18 @@ mod platform {
                 s.w_icon = text_width(dc, s.f_icon, &icon);
                 s.hint = hint.encode_utf16().collect();
                 s.w_hint = text_width(dc, s.f_sub, &s.hint);
-                let (mut max_title, mut max_sub) = (0, 0);
+                let mut w = 0;
                 let mut rows = Vec::with_capacity(visible.len());
                 for item in &visible {
                     let title: Vec<u16> = item.title.encode_utf16().collect();
                     let sub: Vec<u16> = item.sub.encode_utf16().collect();
                     let w_title = text_width(dc, s.f_title, &title);
-                    max_title = max_title.max(w_title);
-                    if !sub.is_empty() {
-                        max_sub = max_sub.max(text_width(dc, s.f_sub, &sub));
-                    }
+                    let w_sub = if sub.is_empty() { 0 } else { text_width(dc, s.f_sub, &sub) };
+                    let gap_sub = if w_sub > 0 { sc(14) } else { 0 };
+                    w = w.max(sc(18) + s.w_icon + sc(8) + w_title + gap_sub + w_sub + sc(14) + s.w_hint + sc(20));
                     rows.push(Row { title, sub, w_title });
                 }
                 ReleaseDC(hwnd, dc);
-                // three columns: icon and title, project and session, hint
-                s.x_sub = sc(18) + s.w_icon + sc(8) + max_title + sc(14);
-                let gap_sub = if max_sub > 0 { sc(14) } else { 0 };
-                let w = sc(18) + s.w_icon + sc(8) + max_title + gap_sub + max_sub + sc(14) + s.w_hint + sc(20);
                 s.rows = rows;
                 s.more = more.map(|m| m.encode_utf16().collect()).unwrap_or_default();
                 s.row_h = sc(42);
@@ -797,7 +790,8 @@ mod platform {
                     if !row.sub.is_empty() {
                         SelectObject(dc, s.f_sub);
                         SetTextColor(dc, rgb(pal().fg_dim));
-                        let mut r = RECT { left: s.x_sub, top, right: rc.right, bottom };
+                        let x = text_x + row.w_title + sc(14);
+                        let mut r = RECT { left: x, top, right: rc.right, bottom };
                         DrawTextW(dc, row.sub.as_ptr(), row.sub.len() as i32, &mut r, fmt);
                     }
                     SelectObject(dc, s.f_sub);

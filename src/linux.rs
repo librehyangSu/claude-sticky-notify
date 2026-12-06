@@ -348,8 +348,6 @@ struct Banner {
     more: Text,
     /// "dismiss", at the right end of every row
     hint: Text,
-    /// where every row's sub starts, so subs line up in one column
-    x_sub: i32,
     items: Items,
     shown: usize,
     has_more: bool,
@@ -470,7 +468,6 @@ impl Banner {
                 rows,
                 more,
                 hint,
-                x_sub: 0,
                 items: Items::default(),
                 shown: 0,
                 has_more: false,
@@ -511,21 +508,17 @@ impl Banner {
             self.hint = hint;
             let text_x = self.sc(18.0) + self.icon.w + self.sc(8.0);
             let mut rows = std::mem::take(&mut self.rows);
-            let (mut max_title, mut max_sub) = (0, 0);
+            let mut w = 0;
             for (item, (title, sub)) in self.items.visible().iter().zip(rows.iter_mut()) {
                 self.set_text(title, &item.title);
                 self.set_text(sub, &item.sub);
                 if item.sub.is_empty() {
                     sub.w = 0;
                 }
-                max_title = max_title.max(title.w);
-                max_sub = max_sub.max(sub.w);
+                let sub_w = if sub.w > 0 { self.sc(14.0) + sub.w } else { 0 };
+                w = w.max(text_x + title.w + sub_w + self.sc(14.0) + self.hint.w + self.sc(20.0));
             }
             self.rows = rows;
-            // three columns: icon and title, project and session, hint
-            self.x_sub = text_x + max_title + self.sc(14.0);
-            let sub_w = if max_sub > 0 { self.sc(14.0) + max_sub } else { 0 };
-            let w = text_x + max_title + sub_w + self.sc(14.0) + self.hint.w + self.sc(20.0);
             self.shown = self.items.visible().len();
             let label = self.items.more_label();
             self.has_more = label.is_some();
@@ -705,7 +698,7 @@ impl Banner {
                 put(&self.icon, pal.icon, self.sc(18.0), y0, self.row_h);
                 put(title, pal.fg, text_x, y0, self.row_h);
                 if sub.w > 0 {
-                    put(sub, pal.fg_dim, self.x_sub, y0, self.row_h);
+                    put(sub, pal.fg_dim, text_x + title.w + self.sc(14.0), y0, self.row_h);
                 }
                 put(&self.hint, pal.fg_dim, self.w - self.sc(20.0) - self.hint.w, y0, self.row_h);
             }
