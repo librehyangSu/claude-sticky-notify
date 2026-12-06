@@ -35,6 +35,8 @@ Hooks pass `session_id`; send it by hand with
 `echo '{"session_id":"a","cwd":"/x/app-a"}' | $BIN done`.
 
 - [ ] Sessions `a` then `b`: one banner, two rows, `b` on top
+- [ ] In Claude Code, two sessions in one project show their session titles (renamed ones too),
+      as `project · title` right after the row's title, with `dismiss` at the right end of each row
 - [ ] `ask` for `a` updates `a`'s row in place (no third row)
 - [ ] Five sessions: three rows and a "+2" line
 - [ ] `config set rows 1`: one row and a "+4" line; `rows 5`: five rows

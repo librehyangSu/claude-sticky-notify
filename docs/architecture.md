@@ -12,8 +12,9 @@
    | `UserPromptSubmit` and `PostToolUse` `AskUserQuestion` (unless `--no-auto-dismiss`) | `dismiss` |
 
 2. A hook runs `claude-sticky-notify done|ask|dismiss` with JSON on stdin (`session_id`, `cwd`,
-   and `prompt` for `UserPromptSubmit`). The item id is the `session_id`; the row shows the
-   project name from `cwd`.
+   `transcript_path`, and `prompt` for `UserPromptSubmit`). The item id is the `session_id`;
+   the row shows the project name from `cwd` and the session title, read from the end of the
+   transcript (`title.rs`; an undocumented format, so a row may show no title).
 3. If a banner is already up, the hook process sends it the message and exits. Otherwise it
    starts a detached `--show <payload>` child with no inherited pipes and exits at once.
 4. The banner process keeps the items (newest first, `rows` rows and a "+N" line), redraws on
@@ -33,6 +34,7 @@ other sessions, coordinator messages, task notifications); see `typed_by_user` i
 | `items.rs` | Items, rows and the message format shared by every platform |
 | `place.rs` | Banner placement and drag math (fractions of the work area) |
 | `theme.rs` | Color palettes (`clay`, `light`, `dark`) |
+| `title.rs` | Session title from the end of the transcript |
 | `config.rs` | `config` command and `~/.claude/claude-sticky-notify.json` |
 | `install.rs` | `install` / `uninstall` and settings.json editing |
 | `json.rs` | Minimal JSON that keeps key order and number formatting |

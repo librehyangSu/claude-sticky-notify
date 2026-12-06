@@ -20,8 +20,8 @@ It runs on Windows, macOS and Linux as one small binary with no dependencies.
 | Back from a break | Missed | **Right there** |
 | Focus | May steal it | Never steals it |
 
-Each Claude Code session gets its own row, so when several projects finish one after another,
-none of them is lost. A row closes when you click it or type in that session again;
+Each Claude Code session gets its own row, labeled with its project and session title, so when
+several sessions finish one after another, none of them is lost. A row closes when you click it or type in that session again;
 right-click clears them all. Drag the banner to move it; later banners open where you left it.
 
 ## How it works
@@ -102,7 +102,7 @@ and every new Claude Code session then shows a banner when it finishes or waits 
 
 ### Does it work with several Claude Code sessions at once?
 
-Yes. Each session gets its own row, labeled with its project folder, so parallel sessions never overwrite each other.
+Yes. Each session gets its own row, labeled with its project and session title, so parallel sessions never overwrite each other.
 
 ### Does it steal focus or keep running in the background?
 
