@@ -54,7 +54,12 @@ cargo install --git https://github.com/librehyangSu/claude-sticky-notify
 claude-sticky-notify install
 ```
 
-`~/.claude/settings.json`에 훅이 자동으로 등록되고, 새 Claude Code 세션부터 적용됩니다.
+`~/.claude/settings.json`에 훅이 자동으로 등록되고, 열려 있는 세션에도 바로 적용됩니다.
+
+**업데이트**
+
+같은 설치 명령을 다시 실행하세요. 최신 릴리스로 바이너리를 바꾸고 설정은 그대로 둡니다.
+`--no-auto-dismiss`로 설치했다면 다시 붙여 주세요. cargo로 설치했다면 `cargo install`에 `--force`를 붙입니다.
 
 **제거**
 
@@ -98,7 +103,7 @@ claude-sticky-notify install
 ### Claude Code 작업이 끝나면 알림을 받으려면?
 
 위의 설치 명령 하나만 실행하세요. `~/.claude/settings.json`에 훅이 등록되고,
-이후 새 Claude Code 세션은 작업을 마치거나 답을 기다릴 때 배너를 띄웁니다.
+이후 모든 Claude Code 세션이 작업을 마치거나 답을 기다릴 때 배너를 띄웁니다.
 
 ### Claude Code 세션 여러 개를 동시에 써도 되나요?
 
