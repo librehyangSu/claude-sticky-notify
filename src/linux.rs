@@ -525,7 +525,7 @@ impl Banner {
             // three columns: icon and title, project and session, hint
             self.x_sub = text_x + max_title + self.sc(14.0);
             let sub_w = if max_sub > 0 { self.sc(14.0) + max_sub } else { 0 };
-            let w = text_x + max_title + sub_w + self.sc(24.0) + self.hint.w + self.sc(20.0);
+            let w = text_x + max_title + sub_w + self.sc(14.0) + self.hint.w + self.sc(20.0);
             self.shown = self.items.visible().len();
             let label = self.items.more_label();
             self.has_more = label.is_some();

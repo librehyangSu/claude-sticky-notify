@@ -739,7 +739,7 @@ mod platform {
                 // three columns: icon and title, project and session, hint
                 s.x_sub = sc(18) + s.w_icon + sc(8) + max_title + sc(14);
                 let gap_sub = if max_sub > 0 { sc(14) } else { 0 };
-                let w = sc(18) + s.w_icon + sc(8) + max_title + gap_sub + max_sub + sc(24) + s.w_hint + sc(20);
+                let w = sc(18) + s.w_icon + sc(8) + max_title + gap_sub + max_sub + sc(14) + s.w_hint + sc(20);
                 s.rows = rows;
                 s.more = more.map(|m| m.encode_utf16().collect()).unwrap_or_default();
                 s.row_h = sc(42);

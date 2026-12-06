@@ -206,8 +206,8 @@ const ROW_HEIGHT: f64 = 42.0;
 const FOOTER_HEIGHT: f64 = 24.0;
 const PAD_LEFT: f64 = 18.0;
 const GAP_ICON: f64 = 8.0;
+/// between the columns: title, project and session, hint
 const GAP_SUB: f64 = 14.0;
-const GAP_HINT: f64 = 24.0;
 const PAD_RIGHT: f64 = 20.0;
 const TOP_MARGIN: f64 = 10.0;
 const RADIUS: f64 = 10.0;
@@ -362,7 +362,7 @@ unsafe fn relayout() {
             // three columns: icon and title, project and session, hint
             ui.x_sub = PAD_LEFT + ui.s_icon.width + GAP_ICON + max_title + GAP_SUB;
             let sub_w = if max_sub > 0.0 { GAP_SUB + max_sub } else { 0.0 };
-            let width = PAD_LEFT + ui.s_icon.width + GAP_ICON + max_title + sub_w + GAP_HINT + ui.s_hint.width + PAD_RIGHT;
+            let width = PAD_LEFT + ui.s_icon.width + GAP_ICON + max_title + sub_w + GAP_SUB + ui.s_hint.width + PAD_RIGHT;
             match ui.items.more_label() {
                 Some(label) => {
                     ui.more = nsstring(&label);
