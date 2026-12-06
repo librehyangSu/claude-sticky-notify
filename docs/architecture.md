@@ -16,7 +16,7 @@
    project name from `cwd`.
 3. If a banner is already up, the hook process sends it the message and exits. Otherwise it
    starts a detached `--show <payload>` child with no inherited pipes and exits at once.
-4. The banner process keeps the items (newest first, three rows and a "+N" line), redraws on
+4. The banner process keeps the items (newest first, `rows` rows and a "+N" line), redraws on
    each message, and exits when the last row closes.
 
 `dismiss` from `UserPromptSubmit` ignores prompts that are not the user's own (messages from
@@ -46,7 +46,7 @@ other sessions, coordinator messages, task notifications); see `typed_by_user` i
 
 ## Settings
 
-`language` (`auto`/`en`/`ko`), `theme` (`clay`/`auto`/`light`/`dark`), `opacity` (0.3–1) and
+`language` (`auto`/`en`/`ko`), `theme` (`clay`/`auto`/`light`/`dark`), `rows` (1–5), `opacity` (0.3–1) and
 `position` (`auto` or `x,y` fractions, saved by dragging). The banner falls back to defaults
 on any bad value; `config set` is strict.
 

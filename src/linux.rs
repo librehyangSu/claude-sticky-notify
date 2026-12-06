@@ -464,7 +464,7 @@ impl Banner {
                 icon,
                 rows,
                 more,
-                items: Items::default(),
+                items: Items::new(crate::config::rows()),
                 shown: 0,
                 has_more: false,
                 row_h: 0,

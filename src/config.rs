@@ -20,6 +20,8 @@ enum Kind {
     Choice(&'static [&'static str]),
     /// A number in this range (stored as a JSON number).
     Range(f64, f64),
+    /// A whole number in this range (stored as a JSON number).
+    Count(u32, u32),
     /// `auto`, or `x,y`: where the banner goes, as fractions of the screen's work area
     /// (x of the banner's center from the left, y of its top edge from the top).
     Position,
@@ -33,6 +35,7 @@ const KEYS: &[Key] = &[
         kind: Kind::Choice(&["clay", "auto", "light", "dark"]),
         help: "banner colors; auto follows the OS light/dark mode",
     },
+    Key { name: "rows", default: "3", kind: Kind::Count(1, 5), help: "sessions shown as rows; the rest are counted as +N" },
     Key { name: "opacity", default: "1", kind: Kind::Range(0.3, 1.0), help: "banner opacity, from 0.3 to 1 (fully opaque)" },
     Key {
         name: "position",
@@ -47,6 +50,7 @@ impl Kind {
         match self {
             Kind::Choice(values) => values.join(" | "),
             Kind::Range(min, max) => format!("{min} - {max}"),
+            Kind::Count(min, max) => format!("{min} - {max}"),
             Kind::Position => "auto | x,y".into(),
         }
     }
@@ -88,6 +92,7 @@ fn validate(key: &Key, value: &str) -> Result<String, String> {
     match key.kind {
         Kind::Choice(values) => values.contains(&v.as_str()).then_some(v).ok_or_else(invalid),
         Kind::Range(min, max) => number(&v).filter(|n| (min..=max).contains(n)).map(fraction).ok_or_else(invalid),
+        Kind::Count(min, max) => v.parse::<u32>().ok().filter(|n| (min..=max).contains(n)).map(|n| n.to_string()).ok_or_else(invalid),
         Kind::Position if v == "auto" => Ok(v),
         Kind::Position => {
             let (x, y) = v.split_once(',').ok_or_else(invalid)?;
@@ -103,7 +108,7 @@ fn validate(key: &Key, value: &str) -> Result<String, String> {
 /// The JSON a normalized value is stored as.
 fn stored(key: &Key, value: &str) -> Json {
     match key.kind {
-        Kind::Range(..) => Json::Num(value.to_string()),
+        Kind::Range(..) | Kind::Count(..) => Json::Num(value.to_string()),
         _ => Json::Str(value.to_string()),
     }
 }
@@ -153,6 +158,11 @@ pub fn get(name: &str) -> String {
     let Ok(key) = find(name) else { return String::new() };
     let cfg = path().ok().and_then(|p| read_lenient(&p));
     resolve(cfg.as_ref(), key)
+}
+
+/// How many sessions the banner shows as rows.
+pub fn rows() -> usize {
+    get("rows").parse().unwrap_or(crate::items::DEFAULT_ROWS)
 }
 
 /// Banner opacity, 0.3..=1.
@@ -257,6 +267,19 @@ mod tests {
         assert_eq!(validate(language(), " EN ").unwrap(), "en");
         assert!(validate(language(), "fr").is_err());
         assert!(find("colour").is_err());
+    }
+
+    #[test]
+    fn rows_values() {
+        let key = find("rows").unwrap();
+        assert_eq!(validate(key, "1").unwrap(), "1");
+        assert_eq!(validate(key, " 5 ").unwrap(), "5");
+        for bad in ["0", "6", "2.5", "-1", "abc", ""] {
+            assert!(validate(key, bad).is_err(), "{bad}");
+        }
+        assert_eq!(stored(key, "2"), Json::Num("2".into()));
+        assert_eq!(resolve(Some(&parse(r#"{"rows": 1}"#).unwrap()), key), "1");
+        assert_eq!(resolve(Some(&parse(r#"{"rows": 9}"#).unwrap()), key), "3");
     }
 
     #[test]
