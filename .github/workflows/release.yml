@@ -54,5 +54,7 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          # published by hand once the notes are in, so releases/latest never lacks the binaries
+          draft: true
           # tags with '-' (v0.1.0-rc.1) are prereleases, left out of releases/latest (the installers' default)
           prerelease: ${{ contains(github.ref_name, '-') }}

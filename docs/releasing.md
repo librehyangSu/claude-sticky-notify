@@ -12,15 +12,16 @@
    ```
 
    A tag with `-` (`v0.4.0-rc.1`) becomes a prerelease, which the installers skip by default.
-4. Create the release with notes right after pushing the tag, before the build finishes:
+4. `release.yml` builds the binaries and creates a **draft** release with them and
+   `SHA256SUMS.txt`. Once it has seven files, add the notes and publish it:
 
    ```sh
-   gh release create v0.4.0 --verify-tag --title v0.4.0 --notes-file notes.md
+   gh release edit v0.4.0 --title v0.4.0 --notes-file notes.md --draft=false
    ```
 
-   `release.yml` then attaches the binaries and `SHA256SUMS.txt` to it and keeps the notes.
-   Notes follow the previous releases: Highlights, Notes, Install / update, Full Changelog.
-5. Check that the release has seven files, and close the milestone.
+   Notes follow the previous releases: Highlights, Fixes and internals, Notes,
+   Install / update, What's Changed, Full Changelog.
+5. Close the milestone.
 
-The installers download from `releases/latest`, so a release is live for users as soon as
-its binaries are attached.
+The installers download from `releases/latest`, so a release is live for users as soon as it
+is published. Publishing only after the files are attached keeps them from ever getting a 404.
