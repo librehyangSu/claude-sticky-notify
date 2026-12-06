@@ -227,6 +227,7 @@ mod platform {
     type HWND = *mut c_void;
     type HANDLE = *mut c_void;
     type WndProc = unsafe extern "system" fn(HWND, u32, usize, isize) -> isize;
+    type WinEventProc = unsafe extern "system" fn(HANDLE, u32, HWND, i32, i32, u32, u32);
 
     #[repr(C)]
     struct WNDCLASSEXW {
@@ -325,6 +326,9 @@ mod platform {
         fn ReleaseCapture() -> i32;
         fn ClientToScreen(h: HWND, p: *mut POINT) -> i32;
         fn GetWindowRect(h: HWND, r: *mut RECT) -> i32;
+        fn GetWindowLongW(h: HWND, index: i32) -> i32;
+        fn GetAncestor(h: HWND, flags: u32) -> HWND;
+        fn SetWinEventHook(min: u32, max: u32, module: HANDLE, f: WinEventProc, pid: u32, tid: u32, flags: u32) -> HANDLE;
         fn SetLayeredWindowAttributes(h: HWND, key: u32, alpha: u8, flags: u32) -> i32;
     }
     #[link(name = "gdi32")]
@@ -402,12 +406,17 @@ mod platform {
     const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const QUNS_RUNNING_D3D_FULL_SCREEN: i32 = 3;
+    const EVENT_SYSTEM_FOREGROUND: u32 = 0x3;
+    const EVENT_OBJECT_SHOW: u32 = 0x8002;
+    const WINEVENT_SKIPOWNPROCESS: u32 = 0x2; // and WINEVENT_OUTOFCONTEXT (0): runs in our message loop
+    const GWL_EXSTYLE: i32 = -20;
+    const GA_ROOT: u32 = 2;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_ROUND: u32 = 2;
     const IDC_HAND: usize = 32649;
     const COPYDATA_TAG: usize = 0x434C_4F44; // "CLOD"
-    const TOPMOST_TIMER: usize = 1;
+    const RAISE_TIMER: usize = 1;
     const TRIM_TIMER: usize = 2;
 
     /// COLORREF (0x00BBGGRR)
@@ -451,6 +460,25 @@ mod platform {
             }
             let fg = GetForegroundWindow();
             (!fg.is_null()).then_some(fg)
+        }
+    }
+
+    /// Another topmost window came to the front or appeared (it may cover the banner), or the
+    /// foreground changed while the banner waits below a full-screen game: raise the banner a
+    /// moment later, by when a game going full screen is reported as such.
+    unsafe extern "system" fn on_win_event(_: HANDLE, event: u32, w: HWND, object: i32, child: i32, _: u32, _: u32) {
+        unsafe {
+            if w.is_null() || object != 0 || child != 0 {
+                return; // only whole windows (OBJID_WINDOW, CHILDID_SELF)
+            }
+            let topmost = GetAncestor(w, GA_ROOT) == w && GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+            let behind = ST.with(|s| s.try_borrow().is_ok_and(|s| s.behind));
+            if topmost || (behind && event == EVENT_SYSTEM_FOREGROUND) {
+                let me = FindWindowW(class_name().as_ptr(), null());
+                if !me.is_null() {
+                    SetTimer(me, RAISE_TIMER, 250, null());
+                }
+            }
         }
     }
 
@@ -682,7 +710,10 @@ mod platform {
                 s.line = CreateSolidBrush(rgb(pal().line));
             });
             layout(hwnd);
-            SetTimer(hwnd, TOPMOST_TIMER, 3000, null());
+            // raise the banner again only when another topmost window may have covered it
+            for event in [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_SHOW] {
+                SetWinEventHook(event, event, null_mut(), on_win_event, 0, 0, WINEVENT_SKIPOWNPROCESS);
+            }
             SetTimer(hwnd, TRIM_TIMER, 500, null());
 
             let mut msg: MSG = std::mem::zeroed();
@@ -961,8 +992,8 @@ mod platform {
                     refresh(hwnd, left);
                     1
                 }
-                WM_TIMER if wp == TOPMOST_TIMER => {
-                    // re-assert topmost now and then, so other topmost windows do not cover it
+                WM_TIMER if wp == RAISE_TIMER => {
+                    KillTimer(hwnd, RAISE_TIMER);
                     restack(hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
                     0
                 }

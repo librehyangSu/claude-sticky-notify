@@ -31,7 +31,9 @@ export CLAUDE_CONFIG_DIR="$(mktemp -d)"           # PowerShell: $env:CLAUDE_CONF
 - [ ] Windows: over a game in borderless full screen, the banner shows on top and the game keeps running
 - [ ] Windows: a game in exclusive full screen (the screen flickers on Alt+Tab) is never thrown out of
       full screen by the banner, also when a session finishes meanwhile; after Alt+Tab the banner
-      is on top again within 3 s
+      is on top again
+- [ ] Windows: another always-on-top window (Task Manager with "Always on top") opened over the
+      banner is covered by it again
 
 ## 3. Sessions
 
